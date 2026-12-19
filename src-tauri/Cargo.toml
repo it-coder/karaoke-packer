@@ -37,6 +37,9 @@ hound = "3"
 # Whisper 模型下载（显式路径或 HuggingFace 缓存）。
 reqwest = { version = "0.12", features = ["blocking"] }
 
+# 本地 Whisper 推理（whisper.cpp 绑定）。
+whisper-rs = "0.13"
+
 anyhow = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread"] }

@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rubato::{FftFixedInOut, Resampler};
+
 use crate::error::{AppError, AppResult};
+use crate::pipeline::lyrics::TranscriptToken;
 
 /// ggml 模型在 HuggingFace 仓库中的固定前缀。
 const HF_MODEL_BASE: &str =
@@ -77,6 +80,131 @@ pub fn resolve_model(config: &ModelConfig, cache_dir: &Path) -> AppResult<PathBu
     Ok(target)
 }
 
+/// 转写器抽象：便于用 FakeTranscriber 做纯逻辑闭环测试。
+pub trait Transcriber {
+    fn transcribe(&self, wav: &Path, model: &Path) -> AppResult<Vec<TranscriptToken>>;
+}
+
+/// 基于 whisper.cpp（whisper-rs 绑定）的本地转写器。
+pub struct WhisperTranscriber;
+
+impl Default for WhisperTranscriber {
+    fn default() -> Self {
+        Self
+    }
+}
+
+fn wav_err(e: hound::Error) -> AppError {
+    AppError::Transcribe(format!("读取 WAV 失败: {e}"))
+}
+
+/// 读取 WAV → 16kHz 单声道 f32 PCM（whisper.cpp 固定要求 16k/mono）。
+fn read_wav_16k_mono(wav: &Path) -> AppResult<Vec<f32>> {
+    let mut reader = hound::WavReader::open(wav).map_err(wav_err)?;
+    let spec = reader.spec();
+    let channels = spec.channels.max(1) as usize;
+    let raw: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(wav_err)?,
+        hound::SampleFormat::Int => {
+            let scale = (1i64 << spec.bits_per_sample.saturating_sub(1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|s| s.map(|v| v as f32 / scale))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(wav_err)?
+        }
+    };
+
+    let frames = raw.len() / channels;
+    let mut mono = vec![0.0f32; frames];
+    for (i, sample) in raw.iter().enumerate() {
+        mono[i / channels] += *sample / channels as f32;
+    }
+
+    if spec.sample_rate == 16_000 {
+        return Ok(mono);
+    }
+
+    const CHUNK: usize = 1024;
+    let padded_len = mono.len().div_ceil(CHUNK) * CHUNK;
+    mono.resize(padded_len, 0.0);
+    let mut resampler =
+        FftFixedInOut::<f32>::new(spec.sample_rate as usize, 16_000, CHUNK, 1)
+            .map_err(|e| AppError::Transcribe(format!("重采样初始化失败: {e}")))?;
+    let mut out = Vec::new();
+    for start in (0..padded_len).step_by(CHUNK) {
+        let processed = resampler
+            .process(&[&mono[start..start + CHUNK]], None)
+            .map_err(|e| AppError::Transcribe(format!("重采样失败: {e}")))?;
+        out.extend_from_slice(&processed[0]);
+    }
+    let expected = ((padded_len as u64 * 16_000) + (spec.sample_rate as u64 / 2))
+        / spec.sample_rate as u64;
+    out.truncate((expected as usize).min(out.len()));
+    Ok(out)
+}
+
+impl Transcriber for WhisperTranscriber {
+    fn transcribe(&self, wav: &Path, model: &Path) -> AppResult<Vec<TranscriptToken>> {
+        let pcm = read_wav_16k_mono(wav)?;
+        let model_str = model.to_str().ok_or_else(|| {
+            AppError::Transcribe(format!("模型路径非 UTF-8: {}", model.display()))
+        })?;
+        let ctx = whisper_rs::WhisperContext::new_with_params(
+            model_str,
+            whisper_rs::WhisperContextParameters::default(),
+        )
+        .map_err(|e| AppError::Transcribe(format!("加载 Whisper 模型失败: {e}")))?;
+        let mut state = ctx
+            .create_state()
+            .map_err(|e| AppError::Transcribe(format!("创建 Whisper state 失败: {e}")))?;
+
+        let mut params =
+            whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+        params.set_language(Some("zh"));
+        // whisper.cpp 的 token-level timestamps 即 Python 侧的 word_timestamps。
+        params.set_token_timestamps(true);
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        state
+            .full(params, &pcm)
+            .map_err(|e| AppError::Transcribe(format!("Whisper 推理失败: {e}")))?;
+
+        let segments = state
+            .full_n_segments()
+            .map_err(|e| AppError::Transcribe(format!("读取 segment 数失败: {e}")))?;
+        let mut tokens = Vec::new();
+        for segment in 0..segments {
+            let n_tokens = state
+                .full_n_tokens(segment)
+                .map_err(|e| AppError::Transcribe(format!("读取 token 数失败: {e}")))?;
+            for token in 0..n_tokens {
+                let text = state
+                    .full_get_token_text(segment, token)
+                    .map_err(|e| AppError::Transcribe(format!("读取 token 文本失败: {e}")))?;
+                // 跳过特殊 token（如 <|endoftext|>）与空 token。
+                if text.trim().is_empty() || text.starts_with("<|") {
+                    continue;
+                }
+                let data = state
+                    .full_get_token_data(segment, token)
+                    .map_err(|e| AppError::Transcribe(format!("读取 token 时间戳失败: {e}")))?;
+                // whisper.cpp 的 t0/t1 以 10ms（百分之一秒）为单位，×10 转为毫秒。
+                tokens.push(TranscriptToken {
+                    text,
+                    start_ms: (data.t0.max(0) as u64) * 10,
+                    end_ms: (data.t1.max(0) as u64) * 10,
+                });
+            }
+        }
+        Ok(tokens)
+    }
+}
+
 #[cfg(test)]
 mod resolve_model_tests {
     use super::*;
@@ -116,6 +244,62 @@ mod resolve_model_tests {
         assert_eq!(
             huggingface_url("medium"),
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fake_transcriber_tests {
+    use super::*;
+    use crate::pipeline::lyrics::tokens_to_timeline;
+
+    struct FakeTranscriber {
+        tokens: Vec<TranscriptToken>,
+    }
+
+    impl Transcriber for FakeTranscriber {
+        fn transcribe(&self, _wav: &Path, _model: &Path) -> AppResult<Vec<TranscriptToken>> {
+            Ok(self.tokens.clone())
+        }
+    }
+
+    #[test]
+    fn fake_transcriber_tokens_are_normalized() {
+        let fake = FakeTranscriber {
+            tokens: vec![
+                TranscriptToken {
+                    text: "你好".into(),
+                    start_ms: 100,
+                    end_ms: 400,
+                },
+                TranscriptToken {
+                    text: "，".into(),
+                    start_ms: 400,
+                    end_ms: 450,
+                },
+                TranscriptToken {
+                    text: "世界".into(),
+                    start_ms: 500,
+                    end_ms: 900,
+                },
+            ],
+        };
+
+        let tokens = fake
+            .transcribe(Path::new("vocals.wav"), Path::new("model.bin"))
+            .unwrap();
+        let timeline = tokens_to_timeline(tokens, 60_000);
+
+        assert_eq!(timeline.lines.len(), 2, "FakeTranscriber 输出应被断为两行");
+        assert_eq!(timeline.lines[0].text, "你好，");
+        assert_eq!(timeline.lines[1].text, "世界");
+        assert_eq!(timeline.lines[0].words.len(), 2);
+        assert!(
+            timeline
+                .lines
+                .iter()
+                .all(|l| l.words.iter().all(|w| !w.reviewed)),
+            "初稿词应全部待校对"
         );
     }
 }
