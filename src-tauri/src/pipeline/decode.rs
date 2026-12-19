@@ -104,8 +104,18 @@ pub fn decode_to_wav(
     let output = if src_sr == target_sr {
         remixed
     } else {
-        let chunk = 1024usize;
         let total = remixed.first().map_or(0, |c| c.len());
+        let mut resampler = FftFixedInOut::<f32>::new(
+            src_sr as usize,
+            target_sr as usize,
+            1024,
+            target_ch as usize,
+        )
+        .map_err(derr)?;
+        // FftFixedInOut::new 的 chunk_size 只是期望值，实际输入块会被向上取整为
+        // fft_chunks * src_sr / gcd(src_sr, target_sr)。process 只接受这个精确长度，
+        // 否则报 "Wrong number of frames ... expected ..."。
+        let chunk = resampler.input_frames_next();
         let padded = total.div_ceil(chunk) * chunk;
         let padded_in: Vec<Vec<f32>> = remixed
             .iter()
@@ -115,13 +125,6 @@ pub fn decode_to_wav(
                 v
             })
             .collect();
-        let mut resampler = FftFixedInOut::<f32>::new(
-            src_sr as usize,
-            target_sr as usize,
-            chunk,
-            target_ch as usize,
-        )
-        .map_err(derr)?;
         let mut result = vec![Vec::new(); target_ch as usize];
         for start in (0..padded).step_by(chunk) {
             let slice: Vec<&[f32]> = padded_in.iter().map(|c| &c[start..start + chunk]).collect();
@@ -204,6 +207,32 @@ mod tests {
         assert_eq!(spec.sample_format, SampleFormat::Float);
         let samples: Vec<f32> = reader.samples::<f32>().map(|s| s.unwrap()).collect();
         assert_eq!(samples.len(), 44100 * 2, "交错样本数应为 frames*channels");
+    }
+
+    #[test]
+    fn decode_resamples_48k_to_44k() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src: PathBuf = tmp.path().join("fixture48k.wav");
+        let out: PathBuf = tmp.path().join("out.wav");
+        write_fixture(&src, 48000, 48000, 2);
+
+        let meta = decode_to_wav(&src, &out, 44100, 2).unwrap();
+
+        assert_eq!(meta.sample_rate, 44100);
+        assert_eq!(meta.channels, 2);
+        // 1s @ 48k 重采样为 1s @ 44.1k，允许四舍五入误差 1ms。
+        assert!(
+            (meta.duration_ms as i64 - 1000).abs() <= 1,
+            "duration_ms={}",
+            meta.duration_ms
+        );
+        let mut reader = hound::WavReader::open(&out).unwrap();
+        assert_eq!(reader.spec().sample_rate, 44100);
+        let frames = reader.samples::<f32>().count() / 2;
+        assert!(
+            (frames as i64 - 44100).abs() <= 2,
+            "frames={frames}"
+        );
     }
 
     #[test]
