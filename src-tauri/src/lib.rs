@@ -1,11 +1,9 @@
-// 领域模型与错误类型：阶段 2+ 的 pipeline / commands 才会消费这些类型。
-// 阶段 1 只落定义与单测，故暂时允许未使用告警。
-#[allow(dead_code)]
-mod domain;
-mod commands;
-mod error;
-mod pipeline;
-mod validation;
+// 公开核心模块，供 tests/e2e.rs 集成测试直接驱动 *_in / pipeline 函数。
+pub mod commands;
+pub mod domain;
+pub mod error;
+pub mod pipeline;
+pub mod validation;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
