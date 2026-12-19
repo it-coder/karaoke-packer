@@ -1895,6 +1895,7 @@ dependencies = [
  "tauri-plugin-log",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "zip",
 ]
 

@@ -2,14 +2,18 @@
 // 阶段 1 只落定义与单测，故暂时允许未使用告警。
 #[allow(dead_code)]
 mod domain;
+mod commands;
 mod error;
-#[allow(dead_code)]
 mod pipeline;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
     .plugin(tauri_plugin_dialog::init())
+    .manage(commands::AppState {
+      projects: std::sync::Mutex::new(std::collections::HashMap::new()),
+      base_dir: std::env::temp_dir().join("karaoke-packer"),
+    })
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -20,6 +24,10 @@ pub fn run() {
       }
       Ok(())
     })
+    .invoke_handler(tauri::generate_handler![
+      commands::create_project,
+      commands::decode_and_split
+    ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
 }
