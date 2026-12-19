@@ -20,3 +20,12 @@ export function getPeaks(projectId: string, stem: 'vocals' | 'instrumental'): Pr
 export function saveTimeline(projectId: string, timeline: Timeline): Promise<void> {
   return invoke<void>('save_timeline', { projectId, timeline });
 }
+
+export function packageProject(
+  projectId: string,
+  timeline: Timeline,
+  title: string,
+  artist: string,
+): Promise<string> {
+  return invoke<string>('package_project', { projectId, timeline, title, artist });
+}

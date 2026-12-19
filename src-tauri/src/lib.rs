@@ -30,7 +30,8 @@ pub fn run() {
       commands::decode_and_split,
       commands::transcribe_project,
       commands::get_peaks,
-      commands::save_timeline
+      commands::save_timeline,
+      commands::package_project
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
