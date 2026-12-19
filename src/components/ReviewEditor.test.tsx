@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Timeline } from '../types';
 
-const { create } = vi.hoisted(() => ({ create: vi.fn() }));
+const { create, saveTimeline } = vi.hoisted(() => ({
+  create: vi.fn(),
+  saveTimeline: vi.fn(),
+}));
 vi.mock('wavesurfer.js', () => ({
   default: { create: (...args: unknown[]) => create(...args) },
+}));
+vi.mock('../api', () => ({
+  saveTimeline: (...args: unknown[]) => saveTimeline(...args),
 }));
 
 import { ReviewEditor } from './ReviewEditor';
@@ -33,6 +39,8 @@ function makeTimeline(): Timeline {
 beforeEach(() => {
   create.mockReset();
   create.mockReturnValue({ on: vi.fn(() => vi.fn()), destroy: vi.fn() });
+  saveTimeline.mockReset();
+  saveTimeline.mockResolvedValue(undefined);
 });
 afterEach(() => cleanup());
 
@@ -76,5 +84,14 @@ describe('ReviewEditor', () => {
     fireEvent.click(screen.getByTestId('segment-open-l1'));
 
     expect(screen.getByRole('dialog', { name: '片段编辑' })).toBeTruthy();
+  });
+
+  it('save button writes the timeline through saveTimeline', async () => {
+    const timeline = makeTimeline();
+    render(<ReviewEditor timeline={timeline} projectId="p1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存时间轴' }));
+
+    await waitFor(() => expect(saveTimeline).toHaveBeenCalledWith('p1', timeline));
   });
 });

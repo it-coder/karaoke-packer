@@ -97,6 +97,15 @@ fn transcribe_blocking(
     Ok(timeline)
 }
 
+/// 核心逻辑（可单测）：把审核后的时间轴写回项目的 work/timeline.json。
+pub fn save_timeline_in(state: &AppState, project_id: &str, timeline: &Timeline) -> AppResult<()> {
+    let project = lookup_project(state, project_id)?;
+    let json = serde_json::to_string_pretty(timeline)
+        .map_err(|e| AppError::Validation(format!("序列化时间轴失败: {e}")))?;
+    std::fs::write(project.work_dir().join("timeline.json"), json)?;
+    Ok(())
+}
+
 /// 校验 stem 白名单并解析到 stems_dir 下对应的 WAV。
 fn stem_wav_path(state: &AppState, project_id: &str, stem: &str) -> AppResult<PathBuf> {
     let project = lookup_project(state, project_id)?;
@@ -155,6 +164,16 @@ pub async fn transcribe_project(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
+}
+
+/// 审核完成后保存时间轴，覆盖 work/timeline.json。
+#[tauri::command]
+pub fn save_timeline(
+    project_id: String,
+    timeline: Timeline,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    save_timeline_in(&state, &project_id, &timeline).map_err(|e| e.to_string())
 }
 
 /// 前端波形图用：后端预计算 100 点/秒的稀疏峰值，避免前端解码大 WAV。
@@ -252,6 +271,46 @@ mod tests {
 
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("drums"));
+    }
+
+    #[test]
+    fn save_timeline_writes_json() {
+        use crate::domain::timeline::{LyricLine, LyricWord};
+
+        let (state, _tmp) = test_state();
+        let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
+        let timeline = Timeline {
+            version: 1,
+            language: "zh".into(),
+            duration_ms: 10_000,
+            offset_ms: -120,
+            lines: vec![LyricLine {
+                id: "l1".into(),
+                start_ms: 1_000,
+                end_ms: 3_000,
+                text: "你好世界".into(),
+                words: vec![LyricWord {
+                    text: "你好".into(),
+                    start_ms: 1_000,
+                    end_ms: 2_000,
+                    reviewed: true,
+                }],
+            }],
+        };
+
+        save_timeline_in(&state, &project.id, &timeline).unwrap();
+
+        let path = state
+            .projects
+            .lock()
+            .unwrap()
+            .get(&project.id)
+            .unwrap()
+            .work_dir()
+            .join("timeline.json");
+        let written = std::fs::read_to_string(&path).expect("timeline.json 应存在");
+        let restored: Timeline = serde_json::from_str(&written).expect("应可反序列化回 Timeline");
+        assert_eq!(restored, timeline);
     }
 
     #[test]

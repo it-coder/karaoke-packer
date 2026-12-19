@@ -1,24 +1,34 @@
 import { useState } from 'react';
 import { ImportPanel } from './components/ImportPanel';
-import { LyricTrack } from './components/LyricTrack';
-import { transcribeProject } from './api';
+import { ReviewEditor } from './components/ReviewEditor';
+import { getPeaks, transcribeProject } from './api';
 import type { Timeline } from './types';
 
 // 阶段 3 默认模型；后续阶段可改为用户可配置（base / medium 等）。
 const DEFAULT_MODEL = 'medium';
 
 export default function App() {
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<Timeline | null>(null);
+  const [vocalPeaks, setVocalPeaks] = useState<number[]>([]);
+  const [instrumentalPeaks, setInstrumentalPeaks] = useState<number[]>([]);
   const [transcribing, setTranscribing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSplit(projectId: string) {
+  async function handleSplit(id: string) {
     setError(null);
     setTimeline(null);
+    setProjectId(id);
     setTranscribing(true);
     try {
-      const result = await transcribeProject(projectId, DEFAULT_MODEL);
+      const result = await transcribeProject(id, DEFAULT_MODEL);
       setTimeline(result);
+      const [vocals, instrumental] = await Promise.all([
+        getPeaks(id, 'vocals'),
+        getPeaks(id, 'instrumental'),
+      ]);
+      setVocalPeaks(vocals);
+      setInstrumentalPeaks(instrumental);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -37,7 +47,14 @@ export default function App() {
         </p>
       )}
       {error && <p className="error">{error}</p>}
-      {timeline && <LyricTrack timeline={timeline} />}
+      {timeline && (
+        <ReviewEditor
+          timeline={timeline}
+          projectId={projectId ?? undefined}
+          vocalPeaks={vocalPeaks}
+          instrumentalPeaks={instrumentalPeaks}
+        />
+      )}
     </main>
   );
 }

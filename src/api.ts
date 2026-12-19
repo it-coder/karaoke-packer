@@ -12,3 +12,11 @@ export function decodeAndSplit(projectId: string): Promise<SplitResultDto> {
 export function transcribeProject(projectId: string, model: string): Promise<Timeline> {
   return invoke<Timeline>('transcribe_project', { projectId, model });
 }
+
+export function getPeaks(projectId: string, stem: 'vocals' | 'instrumental'): Promise<number[]> {
+  return invoke<number[]>('get_peaks', { projectId, stem });
+}
+
+export function saveTimeline(projectId: string, timeline: Timeline): Promise<void> {
+  return invoke<void>('save_timeline', { projectId, timeline });
+}

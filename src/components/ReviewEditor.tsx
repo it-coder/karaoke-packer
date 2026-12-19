@@ -11,6 +11,7 @@ import {
   reviewedCount,
 } from '../state/timeline';
 import type { ReviewAction } from '../state/timeline';
+import { saveTimeline } from '../api';
 import type { Timeline } from '../types';
 
 export interface ReviewEditorProps {
@@ -102,8 +103,7 @@ export function ReviewEditor({
 
   async function save() {
     await onSave?.(state.timeline);
-    // 任务 25 接入 saveTimeline(projectId, timeline) 写回后端。
-    void projectId;
+    if (projectId) await saveTimeline(projectId, state.timeline);
   }
 
   const lineForDialog = editingLineId
