@@ -128,22 +128,26 @@ fn read_wav_16k_mono(wav: &Path) -> AppResult<Vec<f32>> {
         return Ok(mono);
     }
 
-    const CHUNK: usize = 1024;
-    let padded_len = mono.len().div_ceil(CHUNK) * CHUNK;
+    // FftFixedInOut 的 chunk_size 只是期望值，实际输入块会向上取整为
+    // fft_chunks * sr / gcd(sr, 16000)（如 44.1k→16k 为 3087），必须按
+    // input_frames_next() 切块，否则 process 报 "Wrong number of frames"。
+    let orig_len = mono.len();
+    let mut resampler = FftFixedInOut::<f32>::new(spec.sample_rate as usize, 16_000, 1024, 1)
+        .map_err(|e| AppError::Transcribe(format!("重采样初始化失败: {e}")))?;
+    let chunk = resampler.input_frames_next();
+    let padded_len = orig_len.div_ceil(chunk) * chunk;
     mono.resize(padded_len, 0.0);
-    let mut resampler =
-        FftFixedInOut::<f32>::new(spec.sample_rate as usize, 16_000, CHUNK, 1)
-            .map_err(|e| AppError::Transcribe(format!("重采样初始化失败: {e}")))?;
     let mut out = Vec::new();
-    for start in (0..padded_len).step_by(CHUNK) {
+    for start in (0..padded_len).step_by(chunk) {
         let processed = resampler
-            .process(&[&mono[start..start + CHUNK]], None)
+            .process(&[&mono[start..start + chunk]], None)
             .map_err(|e| AppError::Transcribe(format!("重采样失败: {e}")))?;
         out.extend_from_slice(&processed[0]);
     }
-    let expected = ((padded_len as u64 * 16_000) + (spec.sample_rate as u64 / 2))
+    // 以原始（未补齐）长度换算目标帧数，避免把补齐静音当成音频尾巴。
+    let expected = ((orig_len as u64 * 16_000) + (spec.sample_rate as u64 / 2))
         / spec.sample_rate as u64;
-    out.truncate((expected as usize).min(out.len()));
+    out.truncate(expected as usize);
     Ok(out)
 }
 
@@ -202,6 +206,49 @@ impl Transcriber for WhisperTranscriber {
             }
         }
         Ok(tokens)
+    }
+}
+
+#[cfg(test)]
+mod resample_tests {
+    use super::*;
+    use hound::{SampleFormat, WavSpec, WavWriter};
+
+    fn write_wav(path: &Path, frames: usize, sr: u32) {
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: sr,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        let mut writer = WavWriter::create(path, spec).unwrap();
+        for n in 0..frames {
+            let v = ((n % 200) as f32 / 200.0 - 0.5) * 0.5;
+            writer.write_sample(v).unwrap();
+            writer.write_sample(v).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    #[test]
+    fn read_wav_16k_mono_resamples_44k_and_48k() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (sr, frames) in [(44_100u32, 44_100usize), (48_000, 48_000)] {
+            let path = tmp.path().join(format!("in_{sr}.wav"));
+            write_wav(&path, frames, sr);
+
+            let pcm = read_wav_16k_mono(&path).unwrap();
+
+            let expected = frames * 16_000 / sr as usize;
+            assert_eq!(
+                pcm.len(),
+                expected,
+                "sr={sr} 应精确产出 1 秒 16k 单声道（不含补齐静音）"
+            );
+            assert!(pcm.iter().all(|v| v.abs() <= 1.0), "样本应在 [-1,1]");
+            let energy: f32 = pcm.iter().map(|v| v * v).sum();
+            assert!(energy > 1.0, "sr={sr} 重采样结果不应接近静音");
+        }
     }
 }
 
