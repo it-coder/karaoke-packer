@@ -1,4 +1,4 @@
-import type { LyricLine, Timeline } from '../types';
+import type { LyricLine, LyricWord, Timeline } from '../types';
 
 /** 时间与文字、校对状态共用同一历史栈；上限 50 步。 */
 export const HISTORY_LIMIT = 50;
@@ -21,11 +21,23 @@ export type ReviewAction =
   | { type: 'SET_OFFSET'; ms: number }
   | { type: 'EDIT_WORD_TEXT'; lineId: string; wordIndex: number; text: string }
   | { type: 'EDIT_LINE_TEXT'; lineId: string; text: string }
+  | { type: 'TOGGLE_REVIEWED'; lineId: string; wordIndex: number }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
 export function createReviewState(timeline: Timeline): ReviewState {
   return { timeline, past: [], future: [] };
+}
+
+/** 新词默认待校对（与 Rust 端 `#[serde(default)] reviewed` 一致）。 */
+export function createWord(text: string, startMs: number, endMs: number): LyricWord {
+  return { text, startMs, endMs, reviewed: false };
+}
+
+/** 纯选择器：统计已校对词数 / 总词数，不修改状态。 */
+export function reviewedCount(state: ReviewState): { done: number; total: number } {
+  const words = state.timeline.lines.flatMap((line) => line.words);
+  return { done: words.filter((w) => w.reviewed).length, total: words.length };
 }
 
 function finite(ms: number): number {
@@ -154,6 +166,21 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       const next = replaceLine(timeline, action.lineId, (line) =>
         line.text === action.text ? line : { ...line, text: action.text },
       );
+      return commit(state, next);
+    }
+
+    case 'TOGGLE_REVIEWED': {
+      // 两态切换是元数据操作：共用历史栈，但不触碰时间/文字。
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        const word = line.words[action.wordIndex];
+        if (!word) return line;
+        return {
+          ...line,
+          words: line.words.map((w, i) =>
+            i === action.wordIndex ? { ...w, reviewed: !w.reviewed } : w,
+          ),
+        };
+      });
       return commit(state, next);
     }
 

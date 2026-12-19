@@ -13,12 +13,19 @@ export interface LyricTrackProps {
   /** 不传任何回调时保持阶段 3 的只读展示。 */
   onEditWord?: (lineId: string, wordIndex: number, text: string) => void;
   onEditLine?: (lineId: string, text: string) => void;
+  /** 高亮模式：点词只切校对状态，不进入文字编辑。 */
+  onToggleReviewed?: (lineId: string, wordIndex: number) => void;
 }
 
 type WordEdit = { lineId: string; index: number; value: string };
 type LineEdit = { lineId: string; value: string };
 
-export function LyricTrack({ timeline, onEditWord, onEditLine }: LyricTrackProps) {
+export function LyricTrack({
+  timeline,
+  onEditWord,
+  onEditLine,
+  onToggleReviewed,
+}: LyricTrackProps) {
   const [wordEdit, setWordEdit] = useState<WordEdit | null>(null);
   const [lineEdit, setLineEdit] = useState<LineEdit | null>(null);
 
@@ -91,8 +98,11 @@ export function LyricTrack({ timeline, onEditWord, onEditLine }: LyricTrackProps
                   key={`${line.id}-w${index}`}
                   className={`lyric-word${word.reviewed ? ' reviewed' : ''}`}
                   data-testid={`lyric-word-${line.id}-${index}`}
+                  onClick={
+                    onToggleReviewed ? () => onToggleReviewed(line.id, index) : undefined
+                  }
                   onDoubleClick={
-                    onEditWord
+                    onEditWord && !onToggleReviewed
                       ? () => setWordEdit({ lineId: line.id, index, value: word.text })
                       : undefined
                   }

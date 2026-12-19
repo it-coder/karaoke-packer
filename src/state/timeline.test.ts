@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Timeline } from '../types';
-import { createReviewState, reviewReducer } from './timeline';
+import {
+  createReviewState,
+  createWord,
+  reviewReducer,
+  reviewedCount,
+} from './timeline';
 
 function makeTimeline(): Timeline {
   return {
@@ -101,6 +106,48 @@ describe('reviewReducer', () => {
       timingsBefore,
     );
     expect(edited.timeline.lines[0].words.map((w) => w.text)).toEqual(['你好', '世界', '！']);
+  });
+
+  it('toggle_reviewed_is_undoable', () => {
+    const state = createReviewState(makeTimeline());
+
+    const toggled = reviewReducer(state, {
+      type: 'TOGGLE_REVIEWED',
+      lineId: 'l1',
+      wordIndex: 1,
+    });
+    expect(toggled.timeline.lines[0].words[1].reviewed).toBe(true);
+    expect(reviewedCount(toggled)).toEqual({ done: 1, total: 3 });
+    expect(
+      reviewReducer(toggled, { type: 'UNDO' }).timeline.lines[0].words[1].reviewed,
+    ).toBe(false);
+  });
+
+  it('reviewed_defaults_false_on_new_word', () => {
+    const word = createWord('新词', 500, 900);
+    expect(word.reviewed).toBe(false);
+    expect(word).toEqual({ text: '新词', startMs: 500, endMs: 900, reviewed: false });
+  });
+
+  it('highlight_mode_leaves_timing_untouched', () => {
+    const state = createReviewState(makeTimeline());
+    const timingsBefore = state.timeline.lines.map((line) => ({
+      line: [line.startMs, line.endMs],
+      words: line.words.map((w) => [w.startMs, w.endMs]),
+    }));
+    const textsBefore = state.timeline.lines[0].words.map((w) => w.text);
+
+    const toggled = reviewReducer(state, {
+      type: 'TOGGLE_REVIEWED',
+      lineId: 'l1',
+      wordIndex: 0,
+    });
+
+    expect(toggled.timeline.lines.map((line) => ({
+      line: [line.startMs, line.endMs],
+      words: line.words.map((w) => [w.startMs, w.endMs]),
+    }))).toEqual(timingsBefore);
+    expect(toggled.timeline.lines[0].words.map((w) => w.text)).toEqual(textsBefore);
   });
 
   it('edited_text_survives_export', () => {

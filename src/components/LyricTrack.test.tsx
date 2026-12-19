@@ -74,6 +74,24 @@ describe('LyricTrack', () => {
     expect(onEditWord).toHaveBeenCalledWith('l1', 0, '您好');
   });
 
+  it('highlight mode clicks toggle reviewed without entering text edit', () => {
+    const onToggleReviewed = vi.fn();
+    const onEditWord = vi.fn();
+    render(
+      <LyricTrack
+        timeline={singleLineTimeline}
+        onToggleReviewed={onToggleReviewed}
+        onEditWord={onEditWord}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('lyric-word-l1-0'));
+
+    expect(onToggleReviewed).toHaveBeenCalledWith('l1', 0);
+    expect(onEditWord).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('word-input-l1-0')).toBeNull();
+  });
+
   it('cancels word edit on Escape and edits line text on click', () => {
     const onEditWord = vi.fn();
     const onEditLine = vi.fn();
