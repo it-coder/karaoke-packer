@@ -67,6 +67,61 @@ describe('reviewReducer', () => {
     expect(upperClamped.timeline.lines[0].startMs).toBe(1000);
   });
 
+  it('edit_word_text_is_undoable', () => {
+    const state = createReviewState(makeTimeline());
+
+    const edited = reviewReducer(state, {
+      type: 'EDIT_WORD_TEXT',
+      lineId: 'l1',
+      wordIndex: 0,
+      text: '您好',
+    });
+    expect(edited.timeline.lines[0].words[0].text).toBe('您好');
+    expect(edited.timeline.lines[0].text).toBe('你好世界');
+    expect(
+      reviewReducer(edited, { type: 'UNDO' }).timeline.lines[0].words[0].text,
+    ).toBe('你好');
+    expect(reviewReducer(edited, { type: 'REDO' }).timeline.lines[0].words[0].text).toBe(
+      '您好',
+    );
+  });
+
+  it('edit_line_text_keeps_word_timings', () => {
+    const state = createReviewState(makeTimeline());
+    const timingsBefore = state.timeline.lines[0].words.map((w) => [w.startMs, w.endMs]);
+
+    // 简化策略：EDIT_LINE_TEXT 只改 line.text，词文本与词时间均不变。
+    const edited = reviewReducer(state, {
+      type: 'EDIT_LINE_TEXT',
+      lineId: 'l1',
+      text: '修订后的整行',
+    });
+    expect(edited.timeline.lines[0].text).toBe('修订后的整行');
+    expect(edited.timeline.lines[0].words.map((w) => [w.startMs, w.endMs])).toEqual(
+      timingsBefore,
+    );
+    expect(edited.timeline.lines[0].words.map((w) => w.text)).toEqual(['你好', '世界', '！']);
+  });
+
+  it('edited_text_survives_export', () => {
+    const state = createReviewState(makeTimeline());
+    const wordEdited = reviewReducer(state, {
+      type: 'EDIT_WORD_TEXT',
+      lineId: 'l1',
+      wordIndex: 0,
+      text: '改成',
+    });
+    const lineEdited = reviewReducer(wordEdited, {
+      type: 'EDIT_LINE_TEXT',
+      lineId: 'l1',
+      text: '改成世界',
+    });
+
+    const exported = JSON.parse(JSON.stringify(lineEdited.timeline)) as Timeline;
+    expect(exported.lines[0].words[0].text).toBe('改成');
+    expect(exported.lines[0].text).toBe('改成世界');
+  });
+
   it('move_line_preserves_length', () => {
     const state = createReviewState(makeTimeline());
 

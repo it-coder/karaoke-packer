@@ -19,6 +19,8 @@ export type ReviewAction =
     }
   | { type: 'MOVE_LINE'; lineId: string; deltaMs: number }
   | { type: 'SET_OFFSET'; ms: number }
+  | { type: 'EDIT_WORD_TEXT'; lineId: string; wordIndex: number; text: string }
+  | { type: 'EDIT_LINE_TEXT'; lineId: string; text: string }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -131,6 +133,28 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       const ms = clamp(action.ms, durationMs);
       if (ms === timeline.offsetMs) return state;
       return commit(state, { ...timeline, offsetMs: ms });
+    }
+
+    case 'EDIT_WORD_TEXT': {
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        const word = line.words[action.wordIndex];
+        if (!word || word.text === action.text) return line;
+        return {
+          ...line,
+          words: line.words.map((w, i) =>
+            i === action.wordIndex ? { ...w, text: action.text } : w,
+          ),
+        };
+      });
+      return commit(state, next);
+    }
+
+    case 'EDIT_LINE_TEXT': {
+      // 简化策略（任务 19）：只改 line.text，不改 word.text / 词时间。
+      const next = replaceLine(timeline, action.lineId, (line) =>
+        line.text === action.text ? line : { ...line, text: action.text },
+      );
+      return commit(state, next);
     }
 
     case 'UNDO': {

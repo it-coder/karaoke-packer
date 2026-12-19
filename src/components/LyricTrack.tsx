@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Timeline } from '../types';
 
 function formatMs(ms: number): string {
@@ -7,8 +8,20 @@ function formatMs(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
-/** 阶段 3 只读展示： transcript 初稿的行/词，播放按钮仅占位。 */
-export function LyricTrack({ timeline }: { timeline: Timeline }) {
+export interface LyricTrackProps {
+  timeline: Timeline;
+  /** 不传任何回调时保持阶段 3 的只读展示。 */
+  onEditWord?: (lineId: string, wordIndex: number, text: string) => void;
+  onEditLine?: (lineId: string, text: string) => void;
+}
+
+type WordEdit = { lineId: string; index: number; value: string };
+type LineEdit = { lineId: string; value: string };
+
+export function LyricTrack({ timeline, onEditWord, onEditLine }: LyricTrackProps) {
+  const [wordEdit, setWordEdit] = useState<WordEdit | null>(null);
+  const [lineEdit, setLineEdit] = useState<LineEdit | null>(null);
+
   if (timeline.lines.length === 0) {
     return <p className="lyric-empty">未识别到歌词</p>;
   }
@@ -31,17 +44,63 @@ export function LyricTrack({ timeline }: { timeline: Timeline }) {
           <span className="line-time">
             {formatMs(line.startMs)} – {formatMs(line.endMs)}
           </span>
-          <span className="line-text">{line.text}</span>
+          {lineEdit?.lineId === line.id ? (
+            <input
+              className="line-text-input"
+              data-testid={`line-input-${line.id}`}
+              value={lineEdit.value}
+              onChange={(e) => setLineEdit({ ...lineEdit, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  onEditLine?.(line.id, lineEdit.value);
+                  setLineEdit(null);
+                } else if (e.key === 'Escape') {
+                  setLineEdit(null);
+                }
+              }}
+            />
+          ) : (
+            <span
+              className="line-text"
+              data-testid={`line-text-${line.id}`}
+              onClick={onEditLine ? () => setLineEdit({ lineId: line.id, value: line.text }) : undefined}
+            >
+              {line.text}
+            </span>
+          )}
           <div className="line-words">
-            {line.words.map((word, index) => (
-              <span
-                key={`${line.id}-w${index}`}
-                className={`lyric-word${word.reviewed ? ' reviewed' : ''}`}
-                data-testid={`lyric-word-${line.id}-${index}`}
-              >
-                {word.text}
-              </span>
-            ))}
+            {line.words.map((word, index) =>
+              wordEdit?.lineId === line.id && wordEdit.index === index ? (
+                <input
+                  key={`${line.id}-w${index}`}
+                  className="lyric-word-input"
+                  data-testid={`word-input-${line.id}-${index}`}
+                  value={wordEdit.value}
+                  onChange={(e) => setWordEdit({ ...wordEdit, value: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      onEditWord?.(line.id, index, wordEdit.value);
+                      setWordEdit(null);
+                    } else if (e.key === 'Escape') {
+                      setWordEdit(null);
+                    }
+                  }}
+                />
+              ) : (
+                <span
+                  key={`${line.id}-w${index}`}
+                  className={`lyric-word${word.reviewed ? ' reviewed' : ''}`}
+                  data-testid={`lyric-word-${line.id}-${index}`}
+                  onDoubleClick={
+                    onEditWord
+                      ? () => setWordEdit({ lineId: line.id, index, value: word.text })
+                      : undefined
+                  }
+                >
+                  {word.text}
+                </span>
+              ),
+            )}
           </div>
         </div>
       ))}
