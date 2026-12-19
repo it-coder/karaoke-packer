@@ -3,6 +3,8 @@
 #[allow(dead_code)]
 mod domain;
 mod error;
+#[allow(dead_code)]
+mod pipeline;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
