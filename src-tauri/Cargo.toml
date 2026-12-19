@@ -34,6 +34,9 @@ rubato = "0.12"
 ndarray = "0.17"
 hound = "3"
 
+# Whisper 模型下载（显式路径或 HuggingFace 缓存）。
+reqwest = { version = "0.12", features = ["blocking"] }
+
 anyhow = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread"] }
