@@ -10,6 +10,7 @@ use crate::domain::timeline::Timeline;
 use crate::error::{AppError, AppResult};
 use crate::pipeline::decode::decode_to_wav;
 use crate::pipeline::lyrics::tokens_to_timeline;
+use crate::pipeline::peaks::compute_peaks;
 use crate::pipeline::split::{DemucsSplitter, SplitResultDto, Splitter};
 use crate::pipeline::transcribe::{resolve_model, ModelConfig, Transcriber, WhisperTranscriber};
 
@@ -96,6 +97,23 @@ fn transcribe_blocking(
     Ok(timeline)
 }
 
+/// 校验 stem 白名单并解析到 stems_dir 下对应的 WAV。
+fn stem_wav_path(state: &AppState, project_id: &str, stem: &str) -> AppResult<PathBuf> {
+    let project = lookup_project(state, project_id)?;
+    let file = match stem {
+        "instrumental" => "instrumental.wav",
+        "vocals" => "vocals.wav",
+        other => return Err(AppError::Validation(format!("未知 stem: {other}"))),
+    };
+    Ok(project.stems_dir().join(file))
+}
+
+/// 核心逻辑（可单测）：读取 stem WAV 的稀疏峰值（100 点/秒）。
+#[cfg(test)]
+fn get_peaks_in(state: &AppState, project_id: &str, stem: &str) -> AppResult<Vec<f32>> {
+    compute_peaks(&stem_wav_path(state, project_id, stem)?, 100)
+}
+
 #[tauri::command]
 pub fn create_project(source: String, state: tauri::State<'_, AppState>) -> Result<ProjectDto, String> {
     create_project_in(&state, Path::new(&source)).map_err(|e| e.to_string())
@@ -139,6 +157,20 @@ pub async fn transcribe_project(
         .map_err(|e| e.to_string())
 }
 
+/// 前端波形图用：后端预计算 100 点/秒的稀疏峰值，避免前端解码大 WAV。
+#[tauri::command]
+pub async fn get_peaks(
+    project_id: String,
+    stem: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<f32>, String> {
+    let wav = stem_wav_path(&state, &project_id, &stem).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || compute_peaks(&wav, 100))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +209,49 @@ mod tests {
         let (state, _tmp) = test_state();
         let result = lookup_project(&state, "does-not-exist");
         assert!(result.is_err(), "未知 project_id 应返回 Err");
+    }
+
+    #[test]
+    fn get_peaks_reads_stem_wav() {
+        use hound::{SampleFormat, WavSpec, WavWriter};
+
+        let (state, _tmp) = test_state();
+        let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
+        let wav = state
+            .projects
+            .lock()
+            .unwrap()
+            .get(&project.id)
+            .unwrap()
+            .stems_dir()
+            .join("vocals.wav");
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        let mut writer = WavWriter::create(wav, spec).unwrap();
+        for _ in 0..44_100 {
+            writer.write_sample(0.5f32).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let peaks = get_peaks_in(&state, &project.id, "vocals").unwrap();
+
+        assert_eq!(peaks.len(), 100);
+        assert!(peaks.iter().all(|p| (p - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn get_peaks_rejects_unknown_stem() {
+        let (state, _tmp) = test_state();
+        let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
+
+        let result = get_peaks_in(&state, &project.id, "drums");
+
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("drums"));
     }
 
     #[test]
