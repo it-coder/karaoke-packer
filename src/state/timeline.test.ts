@@ -316,4 +316,141 @@ describe('reviewReducer', () => {
     expect(offset.timeline.lines[0].words).toEqual(wordsBefore);
     expect(reviewReducer(offset, { type: 'UNDO' }).timeline.offsetMs).toBe(0);
   });
+
+  it('merge_words_joins_text_and_time', () => {
+    const state = createReviewState(makeTimeline());
+
+    const merged = reviewReducer(state, {
+      type: 'MERGE_WORDS',
+      lineId: 'l1',
+      wordIndex: 0,
+    });
+    expect(merged.timeline.lines[0].words).toEqual([
+      { text: '你好世界', startMs: 1000, endMs: 3000, reviewed: false },
+      { text: '！', startMs: 3000, endMs: 4000, reviewed: false },
+    ]);
+    expect(merged.timeline.lines[0].endMs).toBe(4000);
+
+    const lastWord = reviewReducer(state, {
+      type: 'MERGE_WORDS',
+      lineId: 'l1',
+      wordIndex: 2,
+    });
+    expect(lastWord).toBe(state); // 末词无可合并对象
+
+    const reviewedFirst = reviewReducer(state, {
+      type: 'TOGGLE_REVIEWED',
+      lineId: 'l1',
+      wordIndex: 0,
+    });
+    const mergedReviewed = reviewReducer(reviewedFirst, {
+      type: 'MERGE_WORDS',
+      lineId: 'l1',
+      wordIndex: 0,
+    });
+    expect(mergedReviewed.timeline.lines[0].words[0].reviewed).toBe(false);
+    expect(reviewReducer(merged, { type: 'UNDO' }).timeline).toEqual(state.timeline);
+  });
+
+  it('split_word_midpoint', () => {
+    const state = createReviewState(makeTimeline());
+
+    const split = reviewReducer(state, {
+      type: 'SPLIT_WORD',
+      lineId: 'l1',
+      wordIndex: 0,
+    });
+    expect(split.timeline.lines[0].words).toEqual([
+      { text: '你', startMs: 1000, endMs: 1500, reviewed: false },
+      { text: '好', startMs: 1500, endMs: 2000, reviewed: false },
+      { text: '世界', startMs: 2000, endMs: 3000, reviewed: false },
+      { text: '！', startMs: 3000, endMs: 4000, reviewed: false },
+    ]);
+  });
+
+  it('exact_bounds_clamped', () => {
+    const state = createReviewState(makeTimeline());
+
+    const exact = reviewReducer(state, {
+      type: 'EDIT_WORD_BOUNDS_EXACT',
+      lineId: 'l1',
+      wordIndex: 1,
+      startMs: 2200,
+      endMs: 2800,
+    });
+    expect([exact.timeline.lines[0].words[1].startMs, exact.timeline.lines[0].words[1].endMs]).toEqual(
+      [2200, 2800],
+    );
+
+    const clamped = reviewReducer(state, {
+      type: 'EDIT_WORD_BOUNDS_EXACT',
+      lineId: 'l1',
+      wordIndex: 1,
+      startMs: -500,
+      endMs: 99_999,
+    });
+    expect(clamped.timeline.lines[0].words[1].startMs).toBe(2000); // 前一词 end
+    expect(clamped.timeline.lines[0].words[1].endMs).toBe(3000); // 后一词 start
+
+    const collapsed = reviewReducer(state, {
+      type: 'EDIT_WORD_BOUNDS_EXACT',
+      lineId: 'l1',
+      wordIndex: 1,
+      startMs: 2600,
+      endMs: 2100,
+    });
+    const word = collapsed.timeline.lines[0].words[1];
+    expect(word.startMs).toBeLessThan(word.endMs);
+    expect(word.startMs).toBeGreaterThanOrEqual(2000);
+    expect(word.endMs).toBeLessThanOrEqual(3000);
+  });
+
+  it('add_and_delete_word_are_undoable', () => {
+    const state = createReviewState(makeTimeline());
+
+    const added = reviewReducer(state, {
+      type: 'ADD_WORD',
+      lineId: 'l1',
+      afterIndex: 0,
+      text: '新',
+    });
+    expect(added.timeline.lines[0].words.map((w) => [w.text, w.startMs, w.endMs])).toEqual([
+      ['你好', 1000, 1500],
+      ['新', 1500, 2000],
+      ['世界', 2000, 3000],
+      ['！', 3000, 4000],
+    ]);
+    expect(added.timeline.lines[0].words[1].reviewed).toBe(false);
+
+    const deleted = reviewReducer(state, { type: 'DELETE_WORD', lineId: 'l1', wordIndex: 1 });
+    expect(deleted.timeline.lines[0].words.map((w) => w.text)).toEqual(['你好', '！']);
+    expect(reviewReducer(deleted, { type: 'UNDO' }).timeline).toEqual(state.timeline);
+
+    const lineDeleted = reviewReducer(state, { type: 'DELETE_LINE', lineId: 'l1' });
+    expect(lineDeleted.timeline.lines).toHaveLength(0);
+    expect(reviewReducer(lineDeleted, { type: 'UNDO' }).timeline).toEqual(state.timeline);
+  });
+
+  it('dialog_commit_is_single_undo_step', () => {
+    const state = createReviewState(makeTimeline());
+
+    const committed = reviewReducer(state, {
+      type: 'BATCH',
+      actions: [
+        { type: 'EDIT_WORD_TEXT', lineId: 'l1', wordIndex: 0, text: '您好' },
+        { type: 'SET_WORD_BOUNDARY', lineId: 'l1', wordIndex: 0, edge: 'end', ms: 1800 },
+        { type: 'TOGGLE_REVIEWED', lineId: 'l1', wordIndex: 1 },
+      ],
+    });
+
+    expect(committed.past).toHaveLength(1);
+    expect(committed.timeline.lines[0].words[0].text).toBe('您好');
+    expect(committed.timeline.lines[0].words[0].endMs).toBe(1800);
+    expect(committed.timeline.lines[0].words[1].reviewed).toBe(true);
+
+    const undone = reviewReducer(committed, { type: 'UNDO' });
+    expect(undone.timeline).toEqual(state.timeline);
+    expect(undone.past).toHaveLength(0);
+    expect(reviewReducer(undone, { type: 'REDO' }).timeline).toEqual(committed.timeline);
+  });
 });

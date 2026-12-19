@@ -24,6 +24,20 @@ export type ReviewAction =
   | { type: 'TOGGLE_REVIEWED'; lineId: string; wordIndex: number }
   | { type: 'REPLACE_TEXT'; find: string; replace: string; caseSensitive: boolean }
   | { type: 'EDIT_ALL_LINES'; texts: string[] }
+  | { type: 'ADD_WORD'; lineId: string; afterIndex: number; text: string }
+  | { type: 'DELETE_WORD'; lineId: string; wordIndex: number }
+  | { type: 'MERGE_WORDS'; lineId: string; wordIndex: number }
+  | { type: 'SPLIT_WORD'; lineId: string; wordIndex: number }
+  | {
+      type: 'EDIT_WORD_BOUNDS_EXACT';
+      lineId: string;
+      wordIndex: number;
+      startMs: number;
+      endMs: number;
+    }
+  | { type: 'DELETE_LINE'; lineId: string }
+  /** 弹窗保存：一次提交多个 action，只产生一步可撤销历史。 */
+  | { type: 'BATCH'; actions: ReviewAction[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -225,6 +239,112 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         return { ...line, text };
       });
       return changed ? commit(state, { ...timeline, lines }) : state;
+    }
+
+    case 'ADD_WORD': {
+      // 平分前一词的时间窗：前一词保留前半，新词占用后半（reviewed 默认 false）。
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        const anchor = line.words[action.afterIndex];
+        if (!anchor || anchor.endMs <= anchor.startMs + 1) return line;
+        const mid = Math.floor((anchor.startMs + anchor.endMs) / 2);
+        if (mid <= anchor.startMs || mid >= anchor.endMs) return line;
+        const words = [...line.words];
+        words[action.afterIndex] = { ...anchor, endMs: mid };
+        words.splice(action.afterIndex + 1, 0, createWord(action.text, mid, anchor.endMs));
+        return refreshLineBounds({ ...line, words });
+      });
+      return commit(state, next);
+    }
+
+    case 'DELETE_WORD': {
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        if (!line.words[action.wordIndex]) return line;
+        const words = line.words.filter((_, i) => i !== action.wordIndex);
+        return refreshLineBounds({ ...line, words });
+      });
+      return commit(state, next);
+    }
+
+    case 'MERGE_WORDS': {
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        const first = line.words[action.wordIndex];
+        const second = line.words[action.wordIndex + 1];
+        if (!first || !second || first.startMs >= second.endMs) return line;
+        const merged = {
+          ...first,
+          text: first.text + second.text,
+          endMs: second.endMs,
+          // 两词都校对过才算校对完；避免吞掉未确认词的状态。
+          reviewed: first.reviewed && second.reviewed,
+        };
+        const words = [...line.words];
+        words.splice(action.wordIndex, 2, merged);
+        return refreshLineBounds({ ...line, words });
+      });
+      return commit(state, next);
+    }
+
+    case 'SPLIT_WORD': {
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        const word = line.words[action.wordIndex];
+        if (!word) return line;
+        const mid = Math.floor((word.startMs + word.endMs) / 2);
+        if (mid <= word.startMs || mid >= word.endMs) return line;
+        // 文本尽量均分；单字词复制到两段，避免出现空文本。
+        const cut = Math.max(1, Math.ceil(word.text.length / 2));
+        const first = word.text.slice(0, cut);
+        const second = word.text.slice(cut) || word.text;
+        const words = [...line.words];
+        words.splice(
+          action.wordIndex,
+          1,
+          { ...word, text: first, endMs: mid },
+          { ...word, text: second, startMs: mid },
+        );
+        return refreshLineBounds({ ...line, words });
+      });
+      return commit(state, next);
+    }
+
+    case 'EDIT_WORD_BOUNDS_EXACT': {
+      const requestedStart = clamp(action.startMs, durationMs);
+      const requestedEnd = clamp(action.endMs, durationMs);
+      const next = replaceLine(timeline, action.lineId, (line) => {
+        const word = line.words[action.wordIndex];
+        if (!word) return line;
+        const lo = action.wordIndex > 0
+          ? clamp(line.words[action.wordIndex - 1].endMs, durationMs)
+          : 0;
+        const hi = action.wordIndex < line.words.length - 1
+          ? clamp(line.words[action.wordIndex + 1].startMs, durationMs)
+          : durationMs;
+        if (hi <= lo) return line;
+        const upper = Math.min(hi, durationMs);
+        const startMs = Math.min(Math.max(requestedStart, lo), upper - 1);
+        const endMs = Math.min(Math.max(requestedEnd, startMs + 1), upper);
+        if (startMs === word.startMs && endMs === word.endMs) return line;
+        const words = line.words.map((w, i) =>
+          i === action.wordIndex ? { ...w, startMs, endMs } : w,
+        );
+        return refreshLineBounds({ ...line, words });
+      });
+      return commit(state, next);
+    }
+
+    case 'DELETE_LINE': {
+      const lines = timeline.lines.filter((line) => line.id !== action.lineId);
+      if (lines.length === timeline.lines.length) return state;
+      return commit(state, { ...timeline, lines });
+    }
+
+    case 'BATCH': {
+      // 每组 action 在临时 state 上顺序求值，最后只 commit 一次 → 单步历史。
+      let next = timeline;
+      for (const inner of action.actions) {
+        const step = reviewReducer({ timeline: next, past: [], future: [] }, inner);
+        next = step.timeline;
+      }
+      return commit(state, next);
     }
 
     case 'UNDO': {
