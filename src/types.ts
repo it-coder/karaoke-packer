@@ -21,3 +21,33 @@ export interface SplitResultDto {
   instrumentalPath: string;
   durationMs: number;
 }
+
+// 与 Rust 端 domain/timeline.rs、pipeline/lyrics.rs 的 TS 镜像。
+export interface TranscriptToken {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
+export interface LyricWord {
+  text: string;
+  startMs: number;
+  endMs: number;
+  reviewed: boolean;
+}
+
+export interface LyricLine {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  words: LyricWord[];
+}
+
+export interface Timeline {
+  version: number;
+  language: string;
+  durationMs: number;
+  offsetMs: number;
+  lines: LyricLine[];
+}

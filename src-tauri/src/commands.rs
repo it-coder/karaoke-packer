@@ -6,9 +6,12 @@ use serde::Serialize;
 
 use crate::domain::job::Stage;
 use crate::domain::project::Project;
+use crate::domain::timeline::Timeline;
 use crate::error::{AppError, AppResult};
 use crate::pipeline::decode::decode_to_wav;
+use crate::pipeline::lyrics::tokens_to_timeline;
 use crate::pipeline::split::{DemucsSplitter, SplitResultDto, Splitter};
+use crate::pipeline::transcribe::{resolve_model, ModelConfig, Transcriber, WhisperTranscriber};
 
 pub struct AppState {
     pub projects: Mutex<HashMap<String, Project>>,
@@ -66,6 +69,33 @@ fn decode_split_blocking(
     splitter.split(&input_wav, &stems_dir)
 }
 
+/// 从标准化 WAV 读取时长（毫秒），用于时间轴初稿的 durationMs。
+fn wav_duration_ms(path: &Path) -> AppResult<u64> {
+    let reader = hound::WavReader::open(path)
+        .map_err(|e| AppError::Transcribe(format!("读取 WAV 时长失败: {e}")))?;
+    let spec = reader.spec();
+    let frames = reader.duration() as u64;
+    Ok(((frames * 1000) + (spec.sample_rate as u64 / 2)) / spec.sample_rate as u64)
+}
+
+/// 长任务核心：解析模型 → 转写 → 归一化 → 写 timeline.json。运行于 spawn_blocking。
+fn transcribe_blocking(
+    wav: PathBuf,
+    work_dir: PathBuf,
+    cache_dir: PathBuf,
+    model: String,
+) -> AppResult<Timeline> {
+    let duration_ms = wav_duration_ms(&wav)?;
+    let config = ModelConfig::new(model);
+    let model_path = resolve_model(&config, &cache_dir)?;
+    let tokens = WhisperTranscriber.transcribe(&wav, &model_path)?;
+    let timeline = tokens_to_timeline(tokens, duration_ms);
+    let json = serde_json::to_string_pretty(&timeline)
+        .map_err(|e| AppError::Transcribe(format!("序列化时间轴失败: {e}")))?;
+    std::fs::write(work_dir.join("timeline.json"), json)?;
+    Ok(timeline)
+}
+
 #[tauri::command]
 pub fn create_project(source: String, state: tauri::State<'_, AppState>) -> Result<ProjectDto, String> {
     create_project_in(&state, Path::new(&source)).map_err(|e| e.to_string())
@@ -89,6 +119,24 @@ pub async fn decode_and_split(
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
     Ok(result)
+}
+
+/// 对已分离项目做 Whisper 转录，产出时间轴初稿并写入 work/timeline.json。
+#[tauri::command]
+pub async fn transcribe_project(
+    project_id: String,
+    model: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Timeline, String> {
+    let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
+    set_stage(&state, &project_id, Stage::Transcribing);
+    let work_dir = project.work_dir();
+    let wav = work_dir.join("input.wav");
+    let cache_dir = state.base_dir.join("models");
+    tokio::task::spawn_blocking(move || transcribe_blocking(wav, work_dir, cache_dir, model))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

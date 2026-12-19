@@ -4,7 +4,11 @@ import { createProject, decodeAndSplit } from '../api';
 import type { ProjectDto, SplitResultDto, Stage } from '../types';
 import { PipelineBar } from './PipelineBar';
 
-export function ImportPanel() {
+export function ImportPanel({
+  onSplit,
+}: {
+  onSplit?: (projectId: string) => void;
+} = {}) {
   const [project, setProject] = useState<ProjectDto | null>(null);
   const [stage, setStage] = useState<Stage>('draft');
   const [split, setSplit] = useState<SplitResultDto | null>(null);
@@ -26,6 +30,7 @@ export function ImportPanel() {
       const result = await decodeAndSplit(created.id);
       setSplit(result);
       setStage('separating');
+      onSplit?.(created.id);
     } catch (e) {
       setError(String(e));
     } finally {

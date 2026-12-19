@@ -26,7 +26,8 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       commands::create_project,
-      commands::decode_and_split
+      commands::decode_and_split,
+      commands::transcribe_project
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
