@@ -5,6 +5,7 @@ mod domain;
 mod commands;
 mod error;
 mod pipeline;
+mod validation;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
