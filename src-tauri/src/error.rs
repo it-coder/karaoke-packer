@@ -4,6 +4,8 @@ use thiserror::Error;
 
 use crate::domain::job::Stage;
 
+pub type AppResult<T> = Result<T, AppError>;
+
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("invalid project: {0}")]
