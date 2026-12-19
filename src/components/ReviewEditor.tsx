@@ -24,6 +24,8 @@ export interface ReviewEditorProps {
   view?: ReviewView;
   mode?: ReviewMode;
   onSave?: (timeline: Timeline) => void | Promise<void>;
+  /** 提供时展示打包按钮，把审核后的时间轴交给 App 调 packageProject。 */
+  onPackage?: (timeline: Timeline) => void | Promise<void>;
 }
 
 export function ReviewEditor({
@@ -34,6 +36,7 @@ export function ReviewEditor({
   view,
   mode,
   onSave,
+  onPackage,
 }: ReviewEditorProps) {
   const [state, dispatch] = useReducer(reviewReducer, timeline, createReviewState);
   const [modeState, setModeState] = useState<ReviewMode>(mode ?? 'edit');
@@ -265,6 +268,15 @@ export function ReviewEditor({
       <button type="button" className="review-save" onClick={save}>
         保存时间轴
       </button>
+      {onPackage && (
+        <button
+          type="button"
+          className="review-package"
+          onClick={() => void onPackage(state.timeline)}
+        >
+          打包 .kpkg
+        </button>
+      )}
     </section>
   );
 }

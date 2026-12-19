@@ -2,21 +2,25 @@ import { useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { createProject, decodeAndSplit } from '../api';
 import type { ProjectDto, SplitResultDto, Stage } from '../types';
-import { PipelineBar } from './PipelineBar';
+
+export interface ImportPanelProps {
+  onSplit?: (projectId: string) => void;
+  /** 阶段变化上报给 App，由 App 统一驱动 PipelineBar 与进度文案。 */
+  onStageChange?: (stage: Stage) => void;
+  /** 命令错误上报给 App，统一展示在顶部 banner。 */
+  onError?: (error: unknown) => void;
+}
 
 export function ImportPanel({
   onSplit,
-}: {
-  onSplit?: (projectId: string) => void;
-} = {}) {
+  onStageChange,
+  onError,
+}: ImportPanelProps = {}) {
   const [project, setProject] = useState<ProjectDto | null>(null);
-  const [stage, setStage] = useState<Stage>('draft');
   const [split, setSplit] = useState<SplitResultDto | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   async function onImport() {
-    setError(null);
     setBusy(true);
     try {
       const selected = await open({
@@ -26,13 +30,13 @@ export function ImportPanel({
       if (!selected || typeof selected !== 'string') return;
       const created = await createProject(selected);
       setProject(created);
-      setStage(created.stage);
+      onStageChange?.(created.stage);
       const result = await decodeAndSplit(created.id);
       setSplit(result);
-      setStage('separating');
+      onStageChange?.('separating');
       onSplit?.(created.id);
     } catch (e) {
-      setError(String(e));
+      onError?.(e);
     } finally {
       setBusy(false);
     }
@@ -44,7 +48,6 @@ export function ImportPanel({
       <button onClick={onImport} disabled={busy}>
         {busy ? '处理中…' : '选择音频文件'}
       </button>
-      {error && <p className="error">{error}</p>}
       {project && (
         <p className="source">
           已导入：{project.source}（{project.id}）
@@ -55,7 +58,6 @@ export function ImportPanel({
           分离完成：时长 {Math.round(split.durationMs / 1000)}s
         </p>
       )}
-      <PipelineBar stage={stage} />
     </section>
   );
 }
