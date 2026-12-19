@@ -1883,6 +1883,7 @@ dependencies = [
  "hex",
  "hound",
  "log",
+ "ndarray",
  "rubato",
  "serde",
  "serde_json",

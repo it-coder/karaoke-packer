@@ -31,6 +31,7 @@ demucs-onnx = { path = "../../demucs-onnx/rust" }
 # Input decoding: demucs-onnx only accepts WAV, so decode compressed formats here.
 symphonia = { version = "0.5", features = ["mp3", "wav", "flac", "ogg", "aac", "isomp4"] }
 rubato = "0.12"
+ndarray = "0.17"
 hound = "3"
 
 anyhow = "1"
