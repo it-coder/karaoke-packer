@@ -29,6 +29,26 @@ function makeTimeline(): Timeline {
   };
 }
 
+function makeTwoLineTimeline(): Timeline {
+  const timeline = makeTimeline();
+  return {
+    ...timeline,
+    lines: [
+      ...timeline.lines,
+      {
+        id: 'l2',
+        startMs: 5000,
+        endMs: 8000,
+        text: '再见朋友',
+        words: [
+          { text: '再见', startMs: 5000, endMs: 6500, reviewed: false },
+          { text: '朋友', startMs: 6500, endMs: 8000, reviewed: false },
+        ],
+      },
+    ],
+  };
+}
+
 describe('reviewReducer', () => {
   it('word_boundary_clamped', () => {
     const state = createReviewState(makeTimeline());
@@ -167,6 +187,75 @@ describe('reviewReducer', () => {
     const exported = JSON.parse(JSON.stringify(lineEdited.timeline)) as Timeline;
     expect(exported.lines[0].words[0].text).toBe('改成');
     expect(exported.lines[0].text).toBe('改成世界');
+  });
+
+  it('replace_text_hits_all_words', () => {
+    const timeline = makeTwoLineTimeline();
+    timeline.lines[1].words[0].text = '你好朋友';
+    const state = createReviewState(timeline);
+
+    const replaced = reviewReducer(state, {
+      type: 'REPLACE_TEXT',
+      find: '好',
+      replace: 'Hao',
+      caseSensitive: false,
+    });
+    const texts = replaced.timeline.lines.flatMap((line) => line.words.map((w) => w.text));
+    expect(texts).toEqual(['你Hao', '世界', '！', '你Hao朋友', '朋友']);
+
+    const caseState = reviewReducer(createReviewState(makeTimeline()), {
+      type: 'EDIT_WORD_TEXT',
+      lineId: 'l1',
+      wordIndex: 0,
+      text: 'abc',
+    });
+    const insensitive = reviewReducer(caseState, {
+      type: 'REPLACE_TEXT',
+      find: 'ABC',
+      replace: 'x',
+      caseSensitive: false,
+    });
+    expect(insensitive.timeline.lines[0].words[0].text).toBe('x');
+    const sensitive = reviewReducer(caseState, {
+      type: 'REPLACE_TEXT',
+      find: 'ABC',
+      replace: 'x',
+      caseSensitive: true,
+    });
+    expect(sensitive.timeline.lines[0].words[0].text).toBe('abc');
+    expect(sensitive).toBe(caseState); // 未命中则不进历史栈
+  });
+
+  it('replace_empty_find_is_noop', () => {
+    const state = createReviewState(makeTimeline());
+
+    const result = reviewReducer(state, {
+      type: 'REPLACE_TEXT',
+      find: '',
+      replace: 'x',
+      caseSensitive: false,
+    });
+
+    expect(result).toBe(state);
+    expect(result.past).toHaveLength(0);
+  });
+
+  it('edit_all_lines_preserves_word_timings', () => {
+    const state = createReviewState(makeTwoLineTimeline());
+    const timingsBefore = state.timeline.lines.map((line) =>
+      line.words.map((w) => [w.startMs, w.endMs]),
+    );
+
+    const edited = reviewReducer(state, {
+      type: 'EDIT_ALL_LINES',
+      texts: ['第一行', '第二行'],
+    });
+
+    expect(edited.timeline.lines.map((line) => line.text)).toEqual(['第一行', '第二行']);
+    expect(edited.timeline.lines.map((line) => line.words.map((w) => [w.startMs, w.endMs]))).toEqual(
+      timingsBefore,
+    );
+    expect(reviewReducer(edited, { type: 'UNDO' }).timeline.lines[0].text).toBe('你好世界');
   });
 
   it('move_line_preserves_length', () => {

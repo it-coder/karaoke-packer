@@ -22,6 +22,8 @@ export type ReviewAction =
   | { type: 'EDIT_WORD_TEXT'; lineId: string; wordIndex: number; text: string }
   | { type: 'EDIT_LINE_TEXT'; lineId: string; text: string }
   | { type: 'TOGGLE_REVIEWED'; lineId: string; wordIndex: number }
+  | { type: 'REPLACE_TEXT'; find: string; replace: string; caseSensitive: boolean }
+  | { type: 'EDIT_ALL_LINES'; texts: string[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -182,6 +184,47 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         };
       });
       return commit(state, next);
+    }
+
+    case 'REPLACE_TEXT': {
+      // 空 find 视为 noop：不进历史栈（避免 String.replace 的插入语义）。
+      if (action.find.length === 0) return state;
+      const needle = action.caseSensitive ? action.find : action.find.toLowerCase();
+      let changed = false;
+      const lines = timeline.lines.map((line) => {
+        let lineChanged = false;
+        const words = line.words.map((word) => {
+          const hay = action.caseSensitive ? word.text : word.text.toLowerCase();
+          if (!hay.includes(needle)) return word;
+          let text = '';
+          let from = 0;
+          for (;;) {
+            const idx = hay.indexOf(needle, from);
+            if (idx === -1) break;
+            text += word.text.slice(from, idx) + action.replace;
+            from = idx + needle.length;
+          }
+          text += word.text.slice(from);
+          lineChanged = true;
+          return { ...word, text };
+        });
+        if (!lineChanged) return line;
+        changed = true;
+        return { ...line, words };
+      });
+      return changed ? commit(state, { ...timeline, lines }) : state;
+    }
+
+    case 'EDIT_ALL_LINES': {
+      // 按行索引批量改 line.text；词文本与词时间不变。
+      let changed = false;
+      const lines = timeline.lines.map((line, i) => {
+        const text = action.texts[i];
+        if (text === undefined || text === line.text) return line;
+        changed = true;
+        return { ...line, text };
+      });
+      return changed ? commit(state, { ...timeline, lines }) : state;
     }
 
     case 'UNDO': {
