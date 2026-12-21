@@ -72,7 +72,7 @@ describe('ReviewEditor', () => {
 
     expect(screen.queryByText('你好')).toBeNull();
     expect(screen.getAllByTestId(/^lyric-word-l1-/)).toHaveLength(1);
-    expect(screen.getByText('世界')).toBeTruthy();
+    expect(screen.getByTestId('lyric-word-l1-0').textContent).toBe('世界');
   });
 
   it('highlight mode toggles reviewed without removing the word', () => {
@@ -83,11 +83,15 @@ describe('ReviewEditor', () => {
     expect(screen.getByTestId('lyric-word-l1-0').className).toContain('reviewed');
   });
 
-  it('opens the segment dialog from a line', () => {
-    render(<ReviewEditor timeline={makeTimeline()} />);
+  it('opens the segment dialog from clicking line text (simple and advanced)', () => {
+    const { unmount } = render(<ReviewEditor timeline={makeTimeline()} view="simple" />);
 
-    fireEvent.click(screen.getByTestId('segment-open-l1'));
+    fireEvent.click(screen.getByTestId('line-text-l1'));
+    expect(screen.getByRole('dialog', { name: '片段编辑' })).toBeTruthy();
+    unmount();
 
+    render(<ReviewEditor timeline={makeTimeline()} view="advanced" />);
+    fireEvent.click(screen.getByTestId('line-text-l1'));
     expect(screen.getByRole('dialog', { name: '片段编辑' })).toBeTruthy();
   });
 

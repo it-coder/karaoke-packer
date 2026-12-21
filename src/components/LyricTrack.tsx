@@ -13,7 +13,6 @@ export interface LyricTrackProps {
   timeline: Timeline;
   /** 不传任何回调时保持阶段 3 的只读展示。 */
   onEditWord?: (lineId: string, wordIndex: number, text: string) => void;
-  onEditLine?: (lineId: string, text: string) => void;
   /** 高亮模式：点词只切校对状态，不进入文字编辑。 */
   onToggleReviewed?: (lineId: string, wordIndex: number) => void;
   /** 删除模式：点词删除该词。 */
@@ -34,7 +33,6 @@ export interface LyricTrackProps {
 }
 
 type WordEdit = { lineId: string; index: number; value: string };
-type LineEdit = { lineId: string; value: string };
 type WordDrag = {
   lineId: string;
   index: number;
@@ -46,7 +44,6 @@ type WordDrag = {
 export function LyricTrack({
   timeline,
   onEditWord,
-  onEditLine,
   onToggleReviewed,
   onDeleteWord,
   onOpenSegment,
@@ -55,7 +52,6 @@ export function LyricTrack({
   pxPerMs = 0.08,
 }: LyricTrackProps) {
   const [wordEdit, setWordEdit] = useState<WordEdit | null>(null);
-  const [lineEdit, setLineEdit] = useState<LineEdit | null>(null);
   const dragRef = useRef<WordDrag | null>(null);
 
   function startDrag(
@@ -114,30 +110,13 @@ export function LyricTrack({
           <span className="line-time">
             {formatMs(line.startMs)} – {formatMs(line.endMs)}
           </span>
-          {lineEdit?.lineId === line.id ? (
-            <input
-              className="line-text-input"
-              data-testid={`line-input-${line.id}`}
-              value={lineEdit.value}
-              onChange={(e) => setLineEdit({ ...lineEdit, value: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  onEditLine?.(line.id, lineEdit.value);
-                  setLineEdit(null);
-                } else if (e.key === 'Escape') {
-                  setLineEdit(null);
-                }
-              }}
-            />
-          ) : (
-            <span
-              className="line-text"
-              data-testid={`line-text-${line.id}`}
-              onClick={onEditLine ? () => setLineEdit({ lineId: line.id, value: line.text }) : undefined}
-            >
-              {line.text}
-            </span>
-          )}
+          <span
+            className={`line-text${onOpenSegment ? ' line-text-open' : ''}`}
+            data-testid={`line-text-${line.id}`}
+            onClick={onOpenSegment ? () => onOpenSegment(line.id) : undefined}
+          >
+            {line.text}
+          </span>
           <div className="line-words">
             {line.words.map((word, index) =>
               wordEdit?.lineId === line.id && wordEdit.index === index ? (

@@ -92,25 +92,16 @@ describe('LyricTrack', () => {
     expect(screen.queryByTestId('word-input-l1-0')).toBeNull();
   });
 
-  it('cancels word edit on Escape and edits line text on click', () => {
+  it('cancels word edit on Escape; line text is read-only (no whole-line edit)', () => {
     const onEditWord = vi.fn();
-    const onEditLine = vi.fn();
-    render(
-      <LyricTrack
-        timeline={singleLineTimeline}
-        onEditWord={onEditWord}
-        onEditLine={onEditLine}
-      />,
-    );
+    render(<LyricTrack timeline={singleLineTimeline} onEditWord={onEditWord} />);
 
     fireEvent.doubleClick(screen.getByTestId('lyric-word-l1-1'));
     fireEvent.keyDown(screen.getByTestId('word-input-l1-1'), { key: 'Escape' });
     expect(onEditWord).not.toHaveBeenCalled();
 
+    // v0.4：整行文字不可编辑，点击不产生输入框。
     fireEvent.click(screen.getByTestId('line-text-l1'));
-    const input = screen.getByTestId('line-input-l1') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '新的整行' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onEditLine).toHaveBeenCalledWith('l1', '新的整行');
+    expect(screen.queryByTestId('line-input-l1')).toBeNull();
   });
 });

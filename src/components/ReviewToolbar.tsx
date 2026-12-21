@@ -17,7 +17,6 @@ export interface ReviewToolbarProps {
   onRedo: () => void;
   onUndoAll: () => void;
   onFindReplace: (find: string, replace: string) => void;
-  onEditAll: () => void;
   onOffsetChange: (ms: number) => void;
   onToggleCompare: () => void;
 }
@@ -48,7 +47,6 @@ export function ReviewToolbar({
   onRedo,
   onUndoAll,
   onFindReplace,
-  onEditAll,
   onOffsetChange,
   onToggleCompare,
 }: ReviewToolbarProps) {
@@ -88,16 +86,13 @@ export function ReviewToolbar({
         <button type="button" onClick={() => onFindReplace(find, replace)}>
           替换
         </button>
-        <button type="button" onClick={onEditAll}>
-          编辑全部
-        </button>
       </div>
 
       <div className="toolbar-group" aria-label="全局校准">
         <input
           aria-label="时间偏移"
           type="range"
-          min={0}
+          min={-maxOffsetMs}
           max={maxOffsetMs}
           value={offsetMs}
           onChange={(e) => onOffsetChange(Number(e.target.value))}

@@ -20,10 +20,8 @@ export type ReviewAction =
   | { type: 'MOVE_LINE'; lineId: string; deltaMs: number }
   | { type: 'SET_OFFSET'; ms: number }
   | { type: 'EDIT_WORD_TEXT'; lineId: string; wordIndex: number; text: string }
-  | { type: 'EDIT_LINE_TEXT'; lineId: string; text: string }
   | { type: 'TOGGLE_REVIEWED'; lineId: string; wordIndex: number }
   | { type: 'REPLACE_TEXT'; find: string; replace: string; caseSensitive: boolean }
-  | { type: 'EDIT_ALL_LINES'; texts: string[] }
   | { type: 'ADD_WORD'; lineId: string; afterIndex: number; text: string }
   | { type: 'DELETE_WORD'; lineId: string; wordIndex: number }
   | { type: 'MERGE_WORDS'; lineId: string; wordIndex: number }
@@ -64,6 +62,12 @@ function clamp(ms: number, durationMs: number): number {
   return Math.max(0, Math.min(finite(ms), durationMs));
 }
 
+/** offset 是双向校准量，允许负值，范围 [−durationMs, +durationMs]。 */
+function clampOffset(ms: number, durationMs: number): number {
+  const limit = Math.max(0, finite(durationMs));
+  return Math.max(-limit, Math.min(finite(ms), limit));
+}
+
 /** 任何产生新时间轴的 action 都清 future，并把旧快照压栈（上限 50）。 */
 function commit(state: ReviewState, timeline: Timeline): ReviewState {
   if (timeline === state.timeline) return state;
@@ -88,11 +92,21 @@ function replaceLine(timeline: Timeline, lineId: string, update: (line: LyricLin
 
 /** 词边界变动后，让行的起止跟随词范围，保持行/词单调一致。 */
 function refreshLineBounds(line: LyricLine): LyricLine {
-  if (line.words.length === 0) return line;
+  if (line.words.length === 0) return deriveLineText(line);
   const startMs = Math.min(...line.words.map((w) => w.startMs));
   const endMs = Math.max(...line.words.map((w) => w.endMs));
-  if (startMs === line.startMs && endMs === line.endMs) return line;
-  return { ...line, startMs, endMs };
+  const refreshed =
+    startMs === line.startMs && endMs === line.endMs ? line : { ...line, startMs, endMs };
+  return deriveLineText(refreshed);
+}
+
+/**
+ * v0.4：line.text 由 words[].text 派生（唯一真相源是词）。
+ * 任何改词文本的操作后都必须调用，保证行/词文字一致、导出以词为准。
+ */
+function deriveLineText(line: LyricLine): LyricLine {
+  const text = line.words.map((w) => w.text).join('');
+  return text === line.text ? line : { ...line, text };
 }
 
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
@@ -158,7 +172,7 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
     }
 
     case 'SET_OFFSET': {
-      const ms = clamp(action.ms, durationMs);
+      const ms = clampOffset(action.ms, durationMs);
       if (ms === timeline.offsetMs) return state;
       return commit(state, { ...timeline, offsetMs: ms });
     }
@@ -167,21 +181,13 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       const next = replaceLine(timeline, action.lineId, (line) => {
         const word = line.words[action.wordIndex];
         if (!word || word.text === action.text) return line;
-        return {
+        return deriveLineText({
           ...line,
           words: line.words.map((w, i) =>
             i === action.wordIndex ? { ...w, text: action.text } : w,
           ),
-        };
+        });
       });
-      return commit(state, next);
-    }
-
-    case 'EDIT_LINE_TEXT': {
-      // 简化策略（任务 19）：只改 line.text，不改 word.text / 词时间。
-      const next = replaceLine(timeline, action.lineId, (line) =>
-        line.text === action.text ? line : { ...line, text: action.text },
-      );
       return commit(state, next);
     }
 
@@ -224,19 +230,7 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         });
         if (!lineChanged) return line;
         changed = true;
-        return { ...line, words };
-      });
-      return changed ? commit(state, { ...timeline, lines }) : state;
-    }
-
-    case 'EDIT_ALL_LINES': {
-      // 按行索引批量改 line.text；词文本与词时间不变。
-      let changed = false;
-      const lines = timeline.lines.map((line, i) => {
-        const text = action.texts[i];
-        if (text === undefined || text === line.text) return line;
-        changed = true;
-        return { ...line, text };
+        return deriveLineText({ ...line, words });
       });
       return changed ? commit(state, { ...timeline, lines }) : state;
     }

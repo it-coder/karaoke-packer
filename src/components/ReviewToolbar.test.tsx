@@ -20,7 +20,6 @@ function setup(overrides: Record<string, unknown> = {}) {
     onRedo: vi.fn(),
     onUndoAll: vi.fn(),
     onFindReplace: vi.fn(),
-    onEditAll: vi.fn(),
     onOffsetChange: vi.fn(),
     onToggleCompare: vi.fn(),
     ...overrides,
@@ -63,7 +62,9 @@ describe('ReviewToolbar', () => {
     fireEvent.click(screen.getByRole('button', { name: '替换' }));
     expect(props.onFindReplace).toHaveBeenCalledWith('你', '您');
 
-    fireEvent.change(screen.getByLabelText('时间偏移'), { target: { value: '500' } });
+    const offsetSlider = screen.getByLabelText('时间偏移');
+    expect(offsetSlider.getAttribute('min')).toBe('-10000');
+    fireEvent.change(offsetSlider, { target: { value: '500' } });
     expect(props.onOffsetChange).toHaveBeenCalledWith(500);
   });
 });

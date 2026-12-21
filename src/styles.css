@@ -573,3 +573,122 @@ section {
 .package-path code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+
+/* ===== v0.4 功能交互补充 ===== */
+
+/* 会话操作（新建项目） */
+.session-actions {
+  display: flex;
+  gap: 8px;
+}
+.session-actions .new-project {
+  font-size: 13px;
+  padding: 5px 12px;
+}
+
+/* 行内文字可点开片段弹窗 */
+.line-text-open {
+  cursor: pointer;
+  border-bottom: 1px dashed transparent;
+}
+.line-text-open:hover {
+  color: var(--primary-hover);
+  border-bottom-color: var(--primary);
+}
+
+/* 模型选择 */
+.package-meta select {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+
+/* ===== 波形档：波形/歌词/播放头共用百分比时间轴 ===== */
+.view-waveform .wave-scroll {
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.wave-grid {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.wave-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wave-labels span {
+  height: 64px;
+  display: flex;
+  align-items: center;
+}
+.wave-timeline {
+  position: relative;
+  min-width: 100%;
+}
+.wave-timeline .wave-instrumental,
+.wave-timeline .wave-vocal {
+  min-height: 64px;
+  width: 100%;
+}
+
+/* 百分比定位的歌词轨 */
+.wave-lyric-track {
+  position: relative;
+  height: 30px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+.wave-lyric-line {
+  position: absolute;
+  inset: 0;
+}
+.wave-word-block {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary);
+  color: var(--primary-hover);
+  font-size: 11px;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wave-word-label {
+  pointer-events: auto;
+}
+.wave-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+  background: transparent;
+  z-index: 2;
+}
+.wave-edge:hover {
+  background: var(--danger);
+}
+.wave-edge-start { left: 0; }
+.wave-edge-end { right: 0; }
+.wave-timeline .playhead {
+  top: 0;
+  bottom: 0;
+}

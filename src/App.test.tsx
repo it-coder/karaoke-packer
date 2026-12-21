@@ -91,6 +91,36 @@ describe('App 端到端串联', () => {
     expect(screen.getByTestId('stage-packaged').getAttribute('data-active')).toBe('true');
   });
 
+  it('模型可配置：选择的模型传给 transcribeProject', async () => {
+    render(<App />);
+    fireEvent.change(screen.getByLabelText('识别模型'), { target: { value: 'base' } });
+    fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
+    await screen.findByRole('button', { name: /^打包/ });
+
+    expect(api.transcribeProject).toHaveBeenCalledWith('p1', 'base');
+  });
+
+  it('新建项目重置状态，可连续处理下一首', async () => {
+    await reachReview();
+    fireEvent.click(screen.getByRole('button', { name: /^打包/ }));
+    await screen.findByText(OUTPUT);
+
+    fireEvent.click(screen.getByRole('button', { name: '新建项目' }));
+
+    // 回到 draft：审核页与打包路径都消失。
+    expect(screen.queryByRole('button', { name: /^打包/ })).toBeNull();
+    expect(screen.queryByText(OUTPUT)).toBeNull();
+    expect(screen.getByTestId('stage-draft').getAttribute('data-active')).toBe('true');
+
+    // 再导入一首（第二个 id）仍能走到审核。
+    api.createProject.mockResolvedValueOnce({
+      id: 'p2', stage: 'draft', source: '/songs/next.mp3',
+    });
+    fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
+    await screen.findByRole('button', { name: /^打包/ });
+    expect(api.transcribeProject).toHaveBeenCalledWith('p2', 'medium');
+  });
+
   it('命令错误展示在顶部 banner（人类可读）', async () => {
     api.packageProject.mockRejectedValue('打包失败：伴奏文件缺失');
     await reachReview();

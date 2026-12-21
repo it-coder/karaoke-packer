@@ -6,8 +6,9 @@ import { getPeaks, packageProject, transcribeProject } from './api';
 import { audioFileSrc } from './audio';
 import type { SplitResultDto, Stage, Timeline } from './types';
 
-// 阶段 3 默认模型；后续阶段可改为用户可配置（base / medium 等）。
+// v0.4：Whisper 模型 UI 可配置，默认仍 medium。
 const DEFAULT_MODEL = 'medium';
+export const WHISPER_MODELS = ['tiny', 'base', 'small', 'medium', 'large-v3'] as const;
 
 const STAGE_TEXT: Record<Stage, string> = {
   draft: '准备导入…',
@@ -36,11 +37,28 @@ export default function App() {
   const [packagePath, setPackagePath] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
+  const [model, setModel] = useState<string>(DEFAULT_MODEL);
   const [error, setError] = useState<string | null>(null);
 
   function handleStageChange(next: Stage) {
     setStage(next);
     if (next === 'separating') setBusy(true);
+  }
+
+  /** v0.4：新建项目——重置全部会话状态，回到 draft，允许连续处理下一首。 */
+  function handleNewProject() {
+    setProjectId(null);
+    setTimeline(null);
+    setVocalPeaks([]);
+    setInstrumentalPeaks([]);
+    setVocalSrc(undefined);
+    setInstrumentalSrc(undefined);
+    setStage('draft');
+    setBusy(false);
+    setPackagePath(null);
+    setTitle('');
+    setArtist('');
+    setError(null);
   }
 
   function handleError(error: unknown) {
@@ -58,7 +76,7 @@ export default function App() {
     setStage('transcribing');
     setBusy(true);
     try {
-      const result = await transcribeProject(id, DEFAULT_MODEL);
+      const result = await transcribeProject(id, model);
       setTimeline(result);
       setStage('reviewing');
       const [vocals, instrumental] = await Promise.all([
@@ -104,6 +122,11 @@ export default function App() {
         </div>
       )}
       <PipelineBar stage={stage} />
+      <div className="session-actions">
+        <button type="button" className="new-project" onClick={handleNewProject} disabled={busy}>
+          新建项目
+        </button>
+      </div>
       {busy && (
         <p className="progress" data-testid="progress">
           {STAGE_TEXT[stage]}
@@ -122,6 +145,16 @@ export default function App() {
         <label>
           歌手
           <input aria-label="歌手" value={artist} onChange={(e) => setArtist(e.target.value)} />
+        </label>
+        <label>
+          识别模型
+          <select aria-label="识别模型" value={model} onChange={(e) => setModel(e.target.value)}>
+            {WHISPER_MODELS.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
         </label>
       </div>
       {timeline && (

@@ -5,6 +5,7 @@ import { ReviewToolbar } from './ReviewToolbar';
 import type { ReviewMode, ReviewView } from './ReviewToolbar';
 import { SegmentEditor } from './SegmentEditor';
 import { Waveform } from './Waveform';
+import { WaveformLyricTrack } from './WaveformLyricTrack';
 import {
   createReviewState,
   reviewReducer,
@@ -48,7 +49,6 @@ export function ReviewEditor({
   const [viewState, setViewState] = useState<ReviewView>(view ?? 'advanced');
   const [compare, setCompare] = useState(false);
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
-  const [editAllOpen, setEditAllOpen] = useState(false);
   const [currentMs, setCurrentMs] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [audioTrack, setAudioTrack] = useState<'instrumental' | 'vocal'>('instrumental');
@@ -212,7 +212,6 @@ export function ReviewEditor({
       onFindReplace={(find, replace) =>
         dispatch({ type: 'REPLACE_TEXT', find, replace, caseSensitive: false })
       }
-      onEditAll={() => setEditAllOpen((open) => !open)}
       onOffsetChange={(ms) => dispatch({ type: 'SET_OFFSET', ms })}
       onToggleCompare={toggleCompare}
     />
@@ -235,36 +234,52 @@ export function ReviewEditor({
         <p data-testid="reviewed-progress">
           已校对 {progress.done} / 总 {progress.total}
         </p>
-        <LyricTrack timeline={state.timeline} />
+        <LyricTrack timeline={state.timeline} onOpenSegment={(lineId) => setEditingLineId(lineId)} />
       </div>
     );
   } else if (viewState === 'waveform') {
+    // v0.4 §6.8：波形、歌词、播放头共用一条百分比时间轴；zoom 作用于容器宽度。
     viewContent = (
       <div className="view-waveform">
-        <div className="wave-row">
-          <span>伴奏</span>
-          <Waveform
-            peaks={instrumentalPeaks}
-            durationMs={durationMs}
-            onSeek={seekTo}
-            className="wave-instrumental"
-          />
+        <div className="wave-scroll">
+          <div className="wave-grid">
+            <div className="wave-labels">
+              <span>伴奏</span>
+              <span>人声</span>
+              <span>歌词</span>
+            </div>
+            <div className="wave-timeline" style={{ width: `${zoom * 100}%` }}>
+              <Waveform
+                peaks={instrumentalPeaks}
+                durationMs={durationMs}
+                onSeek={seekTo}
+                className="wave-instrumental"
+              />
+              <Waveform
+                peaks={vocalPeaks}
+                durationMs={durationMs}
+                onSeek={seekTo}
+                className="wave-vocal"
+              />
+              <WaveformLyricTrack
+                timeline={state.timeline}
+                durationMs={durationMs}
+                onOpenSegment={(lineId) => setEditingLineId(lineId)}
+                onWordBoundary={
+                  modeState === 'edit'
+                    ? (lineId, index, edge, ms) =>
+                        dispatch({ type: 'SET_WORD_BOUNDARY', lineId, wordIndex: index, edge, ms })
+                    : undefined
+                }
+              />
+              <div
+                className="playhead"
+                data-testid="playhead"
+                style={{ left: `${durationMs > 0 ? (currentMs / durationMs) * 100 : 0}%` }}
+              />
+            </div>
+          </div>
         </div>
-        <div className="wave-row">
-          <span>人声</span>
-          <Waveform
-            peaks={vocalPeaks}
-            durationMs={durationMs}
-            onSeek={seekTo}
-            className="wave-vocal"
-          />
-        </div>
-        <div
-          className="playhead"
-          data-testid="playhead"
-          style={{ left: `${durationMs > 0 ? (currentMs / durationMs) * 100 : 0}%` }}
-        />
-        <LyricTrack {...lyricProps} />
       </div>
     );
   } else {
@@ -276,11 +291,6 @@ export function ReviewEditor({
             modeState === 'edit'
               ? (lineId, index, text) =>
                   dispatch({ type: 'EDIT_WORD_TEXT', lineId, wordIndex: index, text })
-              : undefined
-          }
-          onEditLine={
-            modeState === 'edit'
-              ? (lineId, text) => dispatch({ type: 'EDIT_LINE_TEXT', lineId, text })
               : undefined
           }
           onToggleReviewed={
@@ -307,25 +317,6 @@ export function ReviewEditor({
   return (
     <section className="review-editor" aria-label="歌词审核">
       {toolbar}
-      {editAllOpen && (
-        <div className="edit-all">
-          {state.timeline.lines.map((line, index) => (
-            <label key={line.id}>
-              第 {index + 1} 行
-              <input
-                aria-label={`整行 ${index + 1}`}
-                defaultValue={line.text}
-                onChange={(e) => {
-                  const texts = state.timeline.lines.map((l, i) =>
-                    i === index ? e.target.value : l.text,
-                  );
-                  dispatch({ type: 'EDIT_ALL_LINES', texts });
-                }}
-              />
-            </label>
-          ))}
-        </div>
-      )}
       <audio
         ref={audioRef}
         src={activeSrc}

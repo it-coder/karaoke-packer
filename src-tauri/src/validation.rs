@@ -179,6 +179,27 @@ mod tests {
         }
 
         #[test]
+        fn negative_offset_is_applied_and_can_go_out_of_bounds() {
+            // 负值 offset 也参与边界计算：整体前移后越过 0 应报错。
+            let tl = timeline(
+                -500,
+                vec![line("l1", 1_000, 2_000, vec![word("歌", 1_000, 2_000)])],
+            );
+            let report = validate(&tl, tl.duration_ms);
+            assert!(report.errors.is_empty(), "前移 500ms 后仍在界内: {report:?}");
+
+            let too_early = timeline(
+                -2_000,
+                vec![line("l1", 1_000, 2_000, vec![word("歌", 1_000, 2_000)])],
+            );
+            let report = validate(&too_early, too_early.duration_ms);
+            assert!(
+                report.errors.iter().any(|e| e.contains("bounds")),
+                "负值 offset 前移越界应报错: {report:?}"
+            );
+        }
+
+        #[test]
         fn rejects_empty_word_text() {
             let tl = timeline(0, vec![line("l1", 1_000, 3_000, vec![word("", 1_000, 3_000)])]);
 

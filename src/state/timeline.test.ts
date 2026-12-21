@@ -92,7 +92,7 @@ describe('reviewReducer', () => {
     expect(upperClamped.timeline.lines[0].startMs).toBe(1000);
   });
 
-  it('edit_word_text_is_undoable', () => {
+  it('edit_word_text_is_undoable_and_derives_line_text', () => {
     const state = createReviewState(makeTimeline());
 
     const edited = reviewReducer(state, {
@@ -102,7 +102,8 @@ describe('reviewReducer', () => {
       text: '您好',
     });
     expect(edited.timeline.lines[0].words[0].text).toBe('您好');
-    expect(edited.timeline.lines[0].text).toBe('你好世界');
+    // line.text 由词派生：改词后整行文字 = 所有词依序拼接。
+    expect(edited.timeline.lines[0].text).toBe('您好世界！');
     expect(
       reviewReducer(edited, { type: 'UNDO' }).timeline.lines[0].words[0].text,
     ).toBe('你好');
@@ -111,21 +112,31 @@ describe('reviewReducer', () => {
     );
   });
 
-  it('edit_line_text_keeps_word_timings', () => {
+  it('every_word_text_action_keeps_line_text_derived', () => {
     const state = createReviewState(makeTimeline());
-    const timingsBefore = state.timeline.lines[0].words.map((w) => [w.startMs, w.endMs]);
+    const derived = (t: Timeline) => t.lines.every((l) => l.text === l.words.map((w) => w.text).join(''));
 
-    // 简化策略：EDIT_LINE_TEXT 只改 line.text，词文本与词时间均不变。
-    const edited = reviewReducer(state, {
-      type: 'EDIT_LINE_TEXT',
-      lineId: 'l1',
-      text: '修订后的整行',
+    // 查找替换
+    const replaced = reviewReducer(state, {
+      type: 'REPLACE_TEXT', find: '好', replace: 'Hao', caseSensitive: false,
     });
-    expect(edited.timeline.lines[0].text).toBe('修订后的整行');
-    expect(edited.timeline.lines[0].words.map((w) => [w.startMs, w.endMs])).toEqual(
-      timingsBefore,
-    );
-    expect(edited.timeline.lines[0].words.map((w) => w.text)).toEqual(['你好', '世界', '！']);
+    expect(derived(replaced.timeline)).toBe(true);
+
+    // 增词
+    const added = reviewReducer(state, { type: 'ADD_WORD', lineId: 'l1', afterIndex: 0, text: '新' });
+    expect(derived(added.timeline)).toBe(true);
+
+    // 删词
+    const deleted = reviewReducer(state, { type: 'DELETE_WORD', lineId: 'l1', wordIndex: 1 });
+    expect(derived(deleted.timeline)).toBe(true);
+
+    // 合并词
+    const merged = reviewReducer(state, { type: 'MERGE_WORDS', lineId: 'l1', wordIndex: 0 });
+    expect(derived(merged.timeline)).toBe(true);
+
+    // 拆分词
+    const split = reviewReducer(state, { type: 'SPLIT_WORD', lineId: 'l1', wordIndex: 0 });
+    expect(derived(split.timeline)).toBe(true);
   });
 
   it('toggle_reviewed_is_undoable', () => {
@@ -178,15 +189,10 @@ describe('reviewReducer', () => {
       wordIndex: 0,
       text: '改成',
     });
-    const lineEdited = reviewReducer(wordEdited, {
-      type: 'EDIT_LINE_TEXT',
-      lineId: 'l1',
-      text: '改成世界',
-    });
 
-    const exported = JSON.parse(JSON.stringify(lineEdited.timeline)) as Timeline;
+    const exported = JSON.parse(JSON.stringify(wordEdited.timeline)) as Timeline;
     expect(exported.lines[0].words[0].text).toBe('改成');
-    expect(exported.lines[0].text).toBe('改成世界');
+    expect(exported.lines[0].text).toBe('改成世界！');
   });
 
   it('replace_text_hits_all_words', () => {
@@ -238,24 +244,6 @@ describe('reviewReducer', () => {
 
     expect(result).toBe(state);
     expect(result.past).toHaveLength(0);
-  });
-
-  it('edit_all_lines_preserves_word_timings', () => {
-    const state = createReviewState(makeTwoLineTimeline());
-    const timingsBefore = state.timeline.lines.map((line) =>
-      line.words.map((w) => [w.startMs, w.endMs]),
-    );
-
-    const edited = reviewReducer(state, {
-      type: 'EDIT_ALL_LINES',
-      texts: ['第一行', '第二行'],
-    });
-
-    expect(edited.timeline.lines.map((line) => line.text)).toEqual(['第一行', '第二行']);
-    expect(edited.timeline.lines.map((line) => line.words.map((w) => [w.startMs, w.endMs]))).toEqual(
-      timingsBefore,
-    );
-    expect(reviewReducer(edited, { type: 'UNDO' }).timeline.lines[0].text).toBe('你好世界');
   });
 
   it('move_line_preserves_length', () => {
@@ -315,6 +303,23 @@ describe('reviewReducer', () => {
     expect(offset.timeline.offsetMs).toBe(1500);
     expect(offset.timeline.lines[0].words).toEqual(wordsBefore);
     expect(reviewReducer(offset, { type: 'UNDO' }).timeline.offsetMs).toBe(0);
+  });
+
+  it('offset accepts negative values within [-duration, +duration]', () => {
+    const state = createReviewState(makeTimeline());
+
+    const negative = reviewReducer(state, { type: 'SET_OFFSET', ms: -120 });
+    expect(negative.timeline.offsetMs).toBe(-120);
+    // 词时间本身不被改动，负值只存在 offsetMs。
+    expect(negative.timeline.lines[0].words).toEqual(state.timeline.lines[0].words);
+
+    const tooNegative = reviewReducer(state, { type: 'SET_OFFSET', ms: -99_999 });
+    expect(tooNegative.timeline.offsetMs).toBe(-10_000); // 钳制到 -durationMs
+
+    const tooPositive = reviewReducer(state, { type: 'SET_OFFSET', ms: 99_999 });
+    expect(tooPositive.timeline.offsetMs).toBe(10_000);
+
+    expect(reviewReducer(negative, { type: 'UNDO' }).timeline.offsetMs).toBe(0);
   });
 
   it('merge_words_joins_text_and_time', () => {
