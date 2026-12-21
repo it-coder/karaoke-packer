@@ -73,6 +73,11 @@ fn decode_split_blocking(
     splitter.split(&input_wav, &stems_dir)
 }
 
+/// 转写输入 WAV：按设计对分离后的人声 `stems/vocals.wav` 做识别（而非混音 `work/input.wav`）。
+fn transcribe_wav_path(project: &Project) -> PathBuf {
+    project.stems_dir().join("vocals.wav")
+}
+
 /// 从标准化 WAV 读取时长（毫秒），用于时间轴初稿的 durationMs。
 fn wav_duration_ms(path: &Path) -> AppResult<u64> {
     let reader = hound::WavReader::open(path)
@@ -211,7 +216,7 @@ pub async fn transcribe_project(
     let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
     set_stage(&state, &project_id, Stage::Transcribing);
     let work_dir = project.work_dir();
-    let wav = work_dir.join("input.wav");
+    let wav = transcribe_wav_path(&project);
     let cache_dir = state.base_dir.join("models");
     tokio::task::spawn_blocking(move || transcribe_blocking(wav, work_dir, cache_dir, model))
         .await
@@ -286,6 +291,18 @@ mod tests {
         let p = projects.get(&dto.id).unwrap();
         assert!(p.root.join("stems").is_dir());
         assert!(p.root.join("work").is_dir());
+    }
+
+    #[test]
+    fn transcribe_reads_vocals_stem_not_mix() {
+        let (state, _tmp) = test_state();
+        let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
+        let stored = lookup_project(&state, &project.id).unwrap();
+
+        let path = transcribe_wav_path(&stored);
+
+        assert_eq!(path, stored.stems_dir().join("vocals.wav"));
+        assert_ne!(path, stored.work_dir().join("input.wav"));
     }
 
     #[test]

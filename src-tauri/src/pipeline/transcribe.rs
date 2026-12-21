@@ -141,7 +141,12 @@ fn read_wav_16k_mono(wav: &Path) -> AppResult<Vec<f32>> {
     for start in (0..padded_len).step_by(chunk) {
         let processed = resampler
             .process(&[&mono[start..start + chunk]], None)
-            .map_err(|e| AppError::Transcribe(format!("重采样失败: {e}")))?;
+            .map_err(|e| {
+                AppError::Transcribe(format!(
+                    "重采样失败 (sr={} -> 16000, chunk={chunk}): {e}",
+                    spec.sample_rate
+                ))
+            })?;
         out.extend_from_slice(&processed[0]);
     }
     // 以原始（未补齐）长度换算目标帧数，避免把补齐静音当成音频尾巴。

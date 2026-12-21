@@ -116,9 +116,10 @@ fn e2e_smoke_create_decode_split_transcribe_validate_package() {
     let instrumental = project.stems_dir().join("instrumental.wav");
     let instrumental_bytes = std::fs::read(&instrumental).unwrap();
 
-    // 4. fake 转录 → 归一化时间轴
+    // 4. fake 转录（按设计读取分离后的人声轨）→ 归一化时间轴
+    let vocals = project.stems_dir().join("vocals.wav");
     let tokens = FakeTranscriber
-        .transcribe(&input_wav, Path::new("model.bin"))
+        .transcribe(&vocals, Path::new("model.bin"))
         .unwrap();
     let timeline = tokens_to_timeline(tokens, meta.duration_ms);
     assert_eq!(timeline.lines.len(), 2);
