@@ -247,6 +247,23 @@ section {
   gap: 12px;
 }
 
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.track-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.play-toggle {
+  min-width: 84px;
+}
+
 .time-display {
   margin: 0;
   font-variant-numeric: tabular-nums;

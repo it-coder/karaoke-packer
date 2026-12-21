@@ -4,7 +4,8 @@ import { createProject, decodeAndSplit } from '../api';
 import type { ProjectDto, SplitResultDto, Stage } from '../types';
 
 export interface ImportPanelProps {
-  onSplit?: (projectId: string) => void;
+  /** 分离完成后回调，带上分轨结果（审核页播放要用 stems 路径）。 */
+  onSplit?: (projectId: string, split: SplitResultDto) => void;
   /** 阶段变化上报给 App，由 App 统一驱动 PipelineBar 与进度文案。 */
   onStageChange?: (stage: Stage) => void;
   /** 命令错误上报给 App，统一展示在顶部 banner。 */
@@ -34,7 +35,7 @@ export function ImportPanel({
       const result = await decodeAndSplit(created.id);
       setSplit(result);
       onStageChange?.('separating');
-      onSplit?.(created.id);
+      onSplit?.(created.id, result);
     } catch (e) {
       onError?.(e);
     } finally {

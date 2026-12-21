@@ -3,7 +3,8 @@ import { ImportPanel } from './components/ImportPanel';
 import { PipelineBar } from './components/PipelineBar';
 import { ReviewEditor } from './components/ReviewEditor';
 import { getPeaks, packageProject, transcribeProject } from './api';
-import type { Stage, Timeline } from './types';
+import { audioFileSrc } from './audio';
+import type { SplitResultDto, Stage, Timeline } from './types';
 
 // 阶段 3 默认模型；后续阶段可改为用户可配置（base / medium 等）。
 const DEFAULT_MODEL = 'medium';
@@ -28,6 +29,8 @@ export default function App() {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [vocalPeaks, setVocalPeaks] = useState<number[]>([]);
   const [instrumentalPeaks, setInstrumentalPeaks] = useState<number[]>([]);
+  const [vocalSrc, setVocalSrc] = useState<string | undefined>(undefined);
+  const [instrumentalSrc, setInstrumentalSrc] = useState<string | undefined>(undefined);
   const [stage, setStage] = useState<Stage>('draft');
   const [busy, setBusy] = useState(false);
   const [packagePath, setPackagePath] = useState<string | null>(null);
@@ -45,11 +48,13 @@ export default function App() {
     setBusy(false);
   }
 
-  async function handleSplit(id: string) {
+  async function handleSplit(id: string, split: SplitResultDto) {
     setError(null);
     setTimeline(null);
     setPackagePath(null);
     setProjectId(id);
+    setVocalSrc(audioFileSrc(split.vocalsPath));
+    setInstrumentalSrc(audioFileSrc(split.instrumentalPath));
     setStage('transcribing');
     setBusy(true);
     try {
@@ -125,6 +130,8 @@ export default function App() {
           projectId={projectId ?? undefined}
           vocalPeaks={vocalPeaks}
           instrumentalPeaks={instrumentalPeaks}
+          vocalSrc={vocalSrc}
+          instrumentalSrc={instrumentalSrc}
           onPackage={handlePackage}
         />
       )}

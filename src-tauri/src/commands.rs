@@ -190,9 +190,14 @@ pub fn create_project(source: String, state: tauri::State<'_, AppState>) -> Resu
 pub async fn decode_and_split(
     project_id: String,
     state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<SplitResultDto, String> {
     // 持锁期间仅克隆路径，随后立刻释放，长任务在 blocking 线程执行。
     let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
+    // 审核页通过 asset 协议播放分轨 WAV：运行时把该项目 stems 目录加入允许范围。
+    if let Err(err) = tauri::Manager::asset_protocol_scope(&app).allow_directory(project.stems_dir(), true) {
+        log::warn!("asset 协议放行 stems 目录失败（审核页将无法播放）: {err}");
+    }
     set_stage(&state, &project_id, Stage::Separating);
     let source = project.source.clone();
     let work_dir = project.work_dir();

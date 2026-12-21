@@ -41,8 +41,13 @@ beforeEach(() => {
   create.mockReturnValue({ on: vi.fn(() => vi.fn()), destroy: vi.fn() });
   saveTimeline.mockReset();
   saveTimeline.mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('ReviewEditor', () => {
   it('renders two waveforms (instrumental + vocal) in waveform view', () => {
@@ -84,6 +89,43 @@ describe('ReviewEditor', () => {
     fireEvent.click(screen.getByTestId('segment-open-l1'));
 
     expect(screen.getByRole('dialog', { name: '片段编辑' })).toBeTruthy();
+  });
+
+  it('plays the instrumental audio element when line play is clicked', async () => {
+    render(
+      <ReviewEditor
+        timeline={makeTimeline()}
+        instrumentalSrc="asset://localhost/instrumental.wav"
+        vocalSrc="asset://localhost/vocals.wav"
+      />,
+    );
+    const audio = screen.getByTestId('review-audio') as HTMLAudioElement;
+    expect(audio.getAttribute('src')).toBe('asset://localhost/instrumental.wav');
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+    vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: '播放 你好世界' }));
+
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1));
+    expect(HTMLMediaElement.prototype.pause).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '暂停' }));
+    await waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled());
+  });
+
+  it('switches audio source between instrumental and vocal', () => {
+    render(
+      <ReviewEditor
+        timeline={makeTimeline()}
+        instrumentalSrc="asset://localhost/instrumental.wav"
+        vocalSrc="asset://localhost/vocals.wav"
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('播放音轨'), { target: { value: 'vocal' } });
+
+    const audio = screen.getByTestId('review-audio') as HTMLAudioElement;
+    expect(audio.getAttribute('src')).toBe('asset://localhost/vocals.wav');
   });
 
   it('save button writes the timeline through saveTimeline', async () => {
