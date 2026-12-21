@@ -156,14 +156,94 @@ fn read_wav_16k_mono(wav: &Path) -> AppResult<Vec<f32>> {
     Ok(out)
 }
 
+/// 单个 Whisper token 的原始字节与时间戳。
+///
+/// Whisper 对中文等语言会把一个 UTF-8 字符拆到相邻多个 token（例如 3 字节汉字
+/// 拆成 1+1+1），因此不能逐 token 做 UTF-8 校验，必须按字节流重组。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawTokenBytes {
+    bytes: Vec<u8>,
+    start_ms: u64,
+    end_ms: u64,
+    special: bool,
+}
+
+fn push_text_token(out: &mut Vec<TranscriptToken>, text: &str, start_ms: u64, end_ms: u64) {
+    if text.trim().is_empty() {
+        return;
+    }
+    out.push(TranscriptToken {
+        text: text.to_string(),
+        start_ms,
+        end_ms,
+    });
+}
+
+/// 把可能截断 UTF-8 字符的 token 字节流重组为合法字符串 token。
+///
+/// - 完整字符的字节凑齐后立即产出；字符跨多个 token 时，时间跨度取首字节 token
+///   的起点到末字节 token 的终点。
+/// - 特殊 token 不产出文本；此前若挂起不完整字节，按宽松解码收尾，避免污染后续。
+/// - 空白 token 忽略，与旧实现保持一致的过滤语义。
+fn merge_token_bytes(raw: impl IntoIterator<Item = RawTokenBytes>) -> Vec<TranscriptToken> {
+    let mut out = Vec::new();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut buf_start_ms = 0u64;
+    let mut buf_end_ms = 0u64;
+
+    let flush_lossy = |out: &mut Vec<TranscriptToken>,
+                       buf: &mut Vec<u8>,
+                       start_ms: u64,
+                       end_ms: u64| {
+        if buf.is_empty() {
+            return;
+        }
+        let text = String::from_utf8_lossy(buf).into_owned();
+        buf.clear();
+        push_text_token(out, &text, start_ms, end_ms);
+    };
+
+    for token in raw {
+        if token.special || token.bytes.is_empty() {
+            flush_lossy(&mut out, &mut buf, buf_start_ms, buf_end_ms);
+            continue;
+        }
+        if buf.is_empty() {
+            buf_start_ms = token.start_ms;
+        }
+        buf.extend_from_slice(&token.bytes);
+        buf_end_ms = token.end_ms;
+
+        loop {
+            match std::str::from_utf8(&buf) {
+                Ok(text) => {
+                    push_text_token(&mut out, text, buf_start_ms, buf_end_ms);
+                    buf.clear();
+                    break;
+                }
+                Err(e) => {
+                    let valid = e.valid_up_to();
+                    if valid == 0 {
+                        // 开头就是被截断的多字节字符，继续积累后续 token。
+                        break;
+                    }
+                    let text = std::str::from_utf8(&buf[..valid])
+                        .expect("valid_up_to 前缀必为合法 UTF-8");
+                    push_text_token(&mut out, text, buf_start_ms, buf_end_ms);
+                    buf.drain(..valid);
+                }
+            }
+        }
+    }
+    flush_lossy(&mut out, &mut buf, buf_start_ms, buf_end_ms);
+    out
+}
+
 impl Transcriber for WhisperTranscriber {
     fn transcribe(&self, wav: &Path, model: &Path) -> AppResult<Vec<TranscriptToken>> {
         let pcm = read_wav_16k_mono(wav)?;
-        let model_str = model.to_str().ok_or_else(|| {
-            AppError::Transcribe(format!("模型路径非 UTF-8: {}", model.display()))
-        })?;
         let ctx = whisper_rs::WhisperContext::new_with_params(
-            model_str,
+            model,
             whisper_rs::WhisperContextParameters::default(),
         )
         .map_err(|e| AppError::Transcribe(format!("加载 Whisper 模型失败: {e}")))?;
@@ -183,34 +263,115 @@ impl Transcriber for WhisperTranscriber {
             .full(params, &pcm)
             .map_err(|e| AppError::Transcribe(format!("Whisper 推理失败: {e}")))?;
 
-        let segments = state
-            .full_n_segments()
-            .map_err(|e| AppError::Transcribe(format!("读取 segment 数失败: {e}")))?;
-        let mut tokens = Vec::new();
-        for segment in 0..segments {
-            let n_tokens = state
-                .full_n_tokens(segment)
-                .map_err(|e| AppError::Transcribe(format!("读取 token 数失败: {e}")))?;
-            for token in 0..n_tokens {
-                let text = state
-                    .full_get_token_text(segment, token)
-                    .map_err(|e| AppError::Transcribe(format!("读取 token 文本失败: {e}")))?;
-                // 跳过特殊 token（如 <|endoftext|>）与空 token。
-                if text.trim().is_empty() || text.starts_with("<|") {
-                    continue;
-                }
-                let data = state
-                    .full_get_token_data(segment, token)
-                    .map_err(|e| AppError::Transcribe(format!("读取 token 时间戳失败: {e}")))?;
+        // 一次取回每个 token 的原始字节与时间戳，再按字节流重组，
+        // 避免逐 token 强制 UTF-8 校验在中文上失败。
+        let eot = ctx.token_eot();
+        let mut raw = Vec::new();
+        for segment in state.as_iter() {
+            for idx in 0..segment.n_tokens() {
+                let token = segment.get_token(idx).ok_or_else(|| {
+                    AppError::Transcribe(format!(
+                        "读取 token 失败: segment {} token {idx}",
+                        segment.segment_index()
+                    ))
+                })?;
+                let bytes = token
+                    .to_bytes()
+                    .map_err(|e| AppError::Transcribe(format!("读取 token 字节失败: {e}")))?
+                    .to_vec();
+                let data = token.token_data();
                 // whisper.cpp 的 t0/t1 以 10ms（百分之一秒）为单位，×10 转为毫秒。
-                tokens.push(TranscriptToken {
-                    text,
+                raw.push(RawTokenBytes {
+                    bytes,
                     start_ms: (data.t0.max(0) as u64) * 10,
                     end_ms: (data.t1.max(0) as u64) * 10,
+                    special: token.token_id() >= eot,
                 });
             }
         }
-        Ok(tokens)
+        Ok(merge_token_bytes(raw))
+    }
+}
+
+#[cfg(test)]
+mod merge_token_tests {
+    use super::*;
+
+    fn raw(bytes: &[u8], start_ms: u64, end_ms: u64) -> RawTokenBytes {
+        RawTokenBytes {
+            bytes: bytes.to_vec(),
+            start_ms,
+            end_ms,
+            special: false,
+        }
+    }
+
+    #[test]
+    fn reassembles_chinese_char_split_across_tokens() {
+        // "你" = E4 BD A0，被 Whisper 拆成三个单字节 token。
+        let tokens = vec![
+            raw(&[0xE4], 100, 200),
+            raw(&[0xBD], 200, 300),
+            raw(&[0xA0], 300, 450),
+        ];
+
+        let merged = merge_token_bytes(tokens);
+
+        assert_eq!(
+            merged,
+            vec![TranscriptToken {
+                text: "你".into(),
+                start_ms: 100,
+                end_ms: 450,
+            }]
+        );
+    }
+
+    #[test]
+    fn splits_valid_prefix_and_keeps_partial_tail() {
+        // token0 = "你" + "好" 的前两字节 E5 A5；token1 = "好" 的末字节 BD。
+        let tokens = vec![
+            raw(&[0xE4, 0xBD, 0xA0, 0xE5, 0xA5], 0, 200),
+            raw(&[0xBD], 200, 400),
+        ];
+
+        let merged = merge_token_bytes(tokens);
+
+        assert_eq!(
+            merged,
+            vec![
+                TranscriptToken {
+                    text: "你".into(),
+                    start_ms: 0,
+                    end_ms: 200,
+                },
+                TranscriptToken {
+                    text: "好".into(),
+                    start_ms: 0,
+                    end_ms: 400,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_special_and_whitespace_tokens_and_flushes_stray_bytes() {
+        let mut special = raw(b"<|endoftext|>", 0, 50);
+        special.special = true;
+        let tokens = vec![
+            raw(b" ", 0, 50),
+            raw(&[0xE4, 0xBD], 50, 100), // 不完整且后面被特殊 token 打断
+            special,
+            raw("a".as_bytes(), 500, 600),
+        ];
+
+        let merged = merge_token_bytes(tokens);
+
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].text, "\u{FFFD}");
+        assert_eq!((merged[0].start_ms, merged[0].end_ms), (50, 100));
+        assert_eq!(merged[1].text, "a");
+        assert_eq!((merged[1].start_ms, merged[1].end_ms), (500, 600));
     }
 }
 
