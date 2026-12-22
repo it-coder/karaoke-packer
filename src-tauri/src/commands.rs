@@ -231,6 +231,64 @@ pub fn update_settings_in(state: &AppState, new: Settings) -> AppResult<Settings
     })
 }
 
+/// 跨卷搬移目录：同卷优先 rename（原子、快），EXDEV（os error 18）时回退为
+/// 「递归复制 → 校验字节数 → 删除源目录」。失败时清理半拷贝目标，源目录保持完整。
+fn move_dir_tree(from: &Path, to: &Path) -> AppResult<()> {
+    move_dir_tree_with(from, to, |a, b| std::fs::rename(a, b))
+}
+
+fn move_dir_tree_with<F>(from: &Path, to: &Path, rename: F) -> AppResult<()>
+where
+    F: Fn(&Path, &Path) -> std::io::Result<()>,
+{
+    match rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.raw_os_error() == Some(18) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let result = (|| -> AppResult<()> {
+        copy_dir_tree(from, to)?;
+        std::fs::remove_dir_all(from)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(to);
+    }
+    result
+}
+
+fn copy_dir_tree(from: &Path, to: &Path) -> AppResult<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        let meta = std::fs::symlink_metadata(&src)?;
+        if meta.file_type().is_symlink() {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)?;
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::copy(&src, &dst)?;
+            }
+        } else if meta.is_dir() {
+            copy_dir_tree(&src, &dst)?;
+        } else {
+            let copied = std::fs::copy(&src, &dst)?;
+            if copied != meta.len() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("copy size mismatch: {}", src.display()),
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 核心逻辑（可单测）：确认工作目录迁移——搬项目目录、更新 base_dir 与内存表、写盘。
 /// 任一步失败则把已搬目录搬回旧路径，状态保持旧值（整体回滚）。
 pub fn confirm_migration_in(state: &AppState, new: Settings) -> AppResult<()> {
@@ -257,7 +315,7 @@ pub fn confirm_migration_in(state: &AppState, new: Settings) -> AppResult<()> {
             }
             let from = entry.path();
             let to = new_projects.join(entry.file_name());
-            std::fs::rename(&from, &to)?;
+            move_dir_tree(&from, &to)?;
             moved.push((from, to));
         }
         Ok(())
@@ -265,7 +323,7 @@ pub fn confirm_migration_in(state: &AppState, new: Settings) -> AppResult<()> {
 
     if let Err(err) = result {
         for (from, to) in moved {
-            let _ = std::fs::rename(&to, &from);
+            let _ = move_dir_tree(&to, &from);
         }
         return Err(err);
     }
@@ -274,7 +332,7 @@ pub fn confirm_migration_in(state: &AppState, new: Settings) -> AppResult<()> {
     *state.settings.lock().unwrap() = new.clone();
     if let Err(err) = new.save(&state.settings_path) {
         for (from, to) in &moved {
-            let _ = std::fs::rename(to, from);
+            let _ = move_dir_tree(to, from);
         }
         *state.settings.lock().unwrap() = old_settings;
         return Err(err);
@@ -1223,5 +1281,25 @@ mod tests {
         let settings = state.settings.lock().unwrap();
         assert_eq!(settings.workspace_dir, tmp.path(), "失败后工作目录设置应保持旧值");
         assert_eq!(settings.default_model, "small", "失败后其他设置项也应完整保留");
+    }
+
+    #[test]
+    fn move_dir_tree_falls_back_to_copy_on_cross_device_link() {
+        let tmp = std::env::temp_dir().join(format!("karaoke-exdev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let from = tmp.join("from");
+        let to = tmp.join("to");
+        std::fs::create_dir_all(from.join("nested")).unwrap();
+        std::fs::write(from.join("root.txt"), b"root").unwrap();
+        std::fs::write(from.join("nested/child.txt"), b"child").unwrap();
+
+        // 模拟 EXDEV（os error 18）：同卷 rename 不允许跨文件系统。
+        let exdev = |_: &Path, _: &Path| Err(std::io::Error::from_raw_os_error(18));
+        super::move_dir_tree_with(&from, &to, exdev).unwrap();
+
+        assert!(!from.exists(), "跨卷搬移成功后源目录应删除");
+        assert_eq!(std::fs::read(to.join("root.txt")).unwrap(), b"root");
+        assert_eq!(std::fs::read(to.join("nested/child.txt")).unwrap(), b"child");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
