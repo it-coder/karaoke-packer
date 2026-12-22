@@ -83,6 +83,15 @@ describe('ReviewEditor', () => {
     expect(screen.getByTestId('lyric-word-l1-0').className).toContain('reviewed');
   });
 
+  it('渲染同步歌词副栏：图例、校对完成度与播放控制', () => {
+    render(<ReviewEditor timeline={makeTimeline()} />);
+
+    expect(screen.getByText('同步歌词')).toBeTruthy();
+    expect(screen.getByText('待校对')).toBeTruthy();
+    expect(screen.getByText('已校对')).toBeTruthy();
+    expect(screen.getByTestId('reviewed-progress').textContent).toContain('已校对 0 / 总 2');
+  });
+
   it('opens the segment dialog from clicking line text (simple and advanced)', () => {
     const { unmount } = render(<ReviewEditor timeline={makeTimeline()} view="simple" />);
 

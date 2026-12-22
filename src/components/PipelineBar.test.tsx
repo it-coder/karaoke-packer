@@ -10,5 +10,8 @@ describe('PipelineBar', () => {
     expect(segments).toHaveLength(5);
     expect(segments[3].getAttribute('data-active')).toBe('true');
     expect(segments[0].getAttribute('data-active')).toBe('false');
+    expect(segments[0].getAttribute('data-done')).toBe('true');
+    expect(segments[3].getAttribute('data-done')).toBe('false');
+    expect(segments[4].getAttribute('data-done')).toBe('false');
   });
 });

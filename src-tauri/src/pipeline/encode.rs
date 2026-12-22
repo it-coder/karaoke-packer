@@ -3,10 +3,17 @@ use std::process::Command;
 
 use crate::error::{AppError, AppResult};
 
-/// 用 ffmpeg 把 vocals.wav 编成 AAC/m4a 导唱轨。
-/// ffmpeg 缺失或编码失败均以 `AppError::Package` 返回，附带 stderr。
+/// 用系统 PATH 里的 ffmpeg 编码（向后兼容入口）。
 pub fn encode_m4a(vocals_wav: &Path, out: &Path) -> AppResult<()> {
-    match Command::new("ffmpeg").arg("-version").output() {
+    encode_m4a_with(vocals_wav, out, None)
+}
+
+/// 用 ffmpeg 把 vocals.wav 编成 AAC/m4a 导唱轨。
+/// `ffmpeg` 为 Some 时用指定路径，None 时用系统 PATH。
+/// ffmpeg 缺失或编码失败均以 `AppError::Package` 返回，附带 stderr。
+pub fn encode_m4a_with(vocals_wav: &Path, out: &Path, ffmpeg: Option<&Path>) -> AppResult<()> {
+    let program = ffmpeg.unwrap_or_else(|| Path::new("ffmpeg"));
+    match Command::new(program).arg("-version").output() {
         Ok(output) if output.status.success() => {}
         Ok(output) => {
             return Err(AppError::Package(format!(
@@ -23,7 +30,7 @@ pub fn encode_m4a(vocals_wav: &Path, out: &Path) -> AppResult<()> {
 
     let src = vocals_wav.to_string_lossy();
     let dst = out.to_string_lossy();
-    let output = Command::new("ffmpeg")
+    let output = Command::new(program)
         .args([
             "-y",
             "-loglevel",
@@ -81,6 +88,22 @@ mod tests {
 
         assert!(out.exists(), "应生成 vocal.m4a");
         assert!(std::fs::metadata(&out).unwrap().len() > 0, "m4a 不应为空");
+    }
+
+    #[test]
+    fn encode_m4a_with_explicit_ffmpeg_path_uses_it() {
+        // 显式指向不存在的 ffmpeg 应报错，证明用的是传入路径而非系统 PATH。
+        let tmp = tempfile::tempdir().unwrap();
+        let err = crate::pipeline::encode::encode_m4a_with(
+            std::path::Path::new("/nonexistent/vocals.wav"),
+            &tmp.path().join("vocal.m4a"),
+            Some(std::path::Path::new("/nonexistent/ffmpeg")),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("ffmpeg"),
+            "应报告 ffmpeg 相关错误: {err}"
+        );
     }
 
     #[test]

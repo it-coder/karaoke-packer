@@ -67,4 +67,10 @@ describe('ReviewToolbar', () => {
     fireEvent.change(offsetSlider, { target: { value: '500' } });
     expect(props.onOffsetChange).toHaveBeenCalledWith(500);
   });
+
+  it('展示负向时间偏移数值与三档分段控件', () => {
+    setup({ offsetMs: -120 });
+    expect(screen.getByTestId('offset-value').textContent).toContain('-120 ms');
+    expect(screen.getByRole('button', { name: '高级' }).getAttribute('aria-pressed')).toBe('true');
+  });
 });

@@ -32,6 +32,11 @@ export interface ReviewEditorProps {
   onPackage?: (timeline: Timeline) => void | Promise<void>;
 }
 
+function clock(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export function ReviewEditor({
   timeline,
   projectId,
@@ -53,6 +58,7 @@ export function ReviewEditor({
   const [playing, setPlaying] = useState(false);
   const [audioTrack, setAudioTrack] = useState<'instrumental' | 'vocal'>('instrumental');
   const [zoom, setZoom] = useState(1);
+  const [auditionEndMs, setAuditionEndMs] = useState<number | null>(null);
   const previousView = useRef<ReviewView>(view ?? 'advanced');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const durationMs = state.timeline.durationMs;
@@ -138,20 +144,29 @@ export function ReviewEditor({
     return () => audio.removeEventListener('loadedmetadata', onLoaded);
   }, [activeSrc]);
 
-  // 播放中以音频真实进度驱动播放头；不再用空转计时器伪造进度。
+  // 播放中以音频真实进度驱动播放头；试听区间到达终点时停止。
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => {
       const audio = audioRef.current;
       if (!audio || audio.paused) return;
-      setCurrentMs(Math.min(durationMs, Math.round(audio.currentTime * 1000)));
+      const ms = Math.min(durationMs, Math.round(audio.currentTime * 1000));
+      if (auditionEndMs !== null && ms >= auditionEndMs) {
+        audio.pause();
+        setPlaying(false);
+        setCurrentMs(auditionEndMs);
+        setAuditionEndMs(null);
+        return;
+      }
+      setCurrentMs(ms);
     }, 100);
     return () => window.clearInterval(timer);
-  }, [playing, durationMs]);
+  }, [playing, durationMs, auditionEndMs]);
 
-  function seekTo(ms: number) {
+  function seekTo(ms: number, endMs?: number) {
     const clamped = Math.max(0, Math.min(durationMs, Math.round(ms)));
     setCurrentMs(clamped);
+    setAuditionEndMs(endMs !== undefined ? Math.min(durationMs, Math.round(endMs)) : null);
     const audio = audioRef.current;
     if (!audio) return;
     try {
@@ -159,6 +174,7 @@ export function ReviewEditor({
     } catch {
       // 音频尚未加载元数据时设置失败，loadedmetadata 后会自动定位。
     }
+    setPlaying(true);
   }
 
   function commit(actions: ReviewAction[]) {
@@ -219,11 +235,9 @@ export function ReviewEditor({
 
   const lyricProps = {
     timeline: state.timeline,
+    durationMs,
     onOpenSegment: (lineId: string) => setEditingLineId(lineId),
-    onLinePlay: (_lineId: string, startMs: number) => {
-      seekTo(startMs);
-      setPlaying(true);
-    },
+    onLinePlay: (_lineId: string, startMs: number) => seekTo(startMs),
     pxPerMs: 0.08 * zoom,
   };
 
@@ -231,10 +245,7 @@ export function ReviewEditor({
   if (viewState === 'simple') {
     viewContent = (
       <div className="view-simple">
-        <p data-testid="reviewed-progress">
-          已校对 {progress.done} / 总 {progress.total}
-        </p>
-        <LyricTrack timeline={state.timeline} onOpenSegment={(lineId) => setEditingLineId(lineId)} />
+        <LyricTrack {...lyricProps} />
       </div>
     );
   } else if (viewState === 'waveform') {
@@ -252,13 +263,13 @@ export function ReviewEditor({
               <Waveform
                 peaks={instrumentalPeaks}
                 durationMs={durationMs}
-                onSeek={seekTo}
+                onSeek={(ms) => seekTo(ms)}
                 className="wave-instrumental"
               />
               <Waveform
                 peaks={vocalPeaks}
                 durationMs={durationMs}
-                onSeek={seekTo}
+                onSeek={(ms) => seekTo(ms)}
                 className="wave-vocal"
               />
               <WaveformLyricTrack
@@ -287,6 +298,7 @@ export function ReviewEditor({
       <div className="view-advanced">
         <LyricTrack
           {...lyricProps}
+          showWordTimes
           onEditWord={
             modeState === 'edit'
               ? (lineId, index, text) =>
@@ -325,63 +337,95 @@ export function ReviewEditor({
         onEnded={() => {
           setPlaying(false);
           setCurrentMs(durationMs);
+          setAuditionEndMs(null);
         }}
       />
-      <div className="transport">
-        <button
-          type="button"
-          className="play-toggle"
-          aria-label={playing ? '暂停' : '播放'}
-          onClick={() => setPlaying((value) => !value)}
-        >
-          {playing ? '⏸ 暂停' : '▶ 播放'}
-        </button>
-        {instrumentalSrc && vocalSrc && (
-          <label className="track-select">
-            音轨
-            <select
-              aria-label="播放音轨"
-              value={audioTrack}
-              onChange={(e) => setAudioTrack(e.target.value as 'instrumental' | 'vocal')}
+      <div className="review-subbar">
+        <div className="review-subbar-left">
+          <span className="section-title">同步歌词</span>
+          <span className="legend">
+            <span className="word" aria-hidden="true" style={{ height: 18, padding: '1px 6px', fontSize: 11 }}>
+              待校对
+            </span>
+            橙棕
+          </span>
+          <span className="legend">
+            <span
+              className="word word-reviewed"
+              aria-hidden="true"
+              style={{ height: 18, padding: '1px 6px', fontSize: 11 }}
             >
-              <option value="instrumental">伴奏</option>
-              <option value="vocal">人声</option>
-            </select>
-          </label>
-        )}
-        <p className="time-display" data-testid="time-display">
-          {Math.floor(currentMs / 1000)}s / {Math.floor(durationMs / 1000)}s
-        </p>
-      </div>
-      <div className="zoom-controls">
-        <button type="button" onClick={() => setZoom((z) => Math.max(0.25, z / 1.5))}>
-          缩小
-        </button>
-        <button type="button" onClick={() => setZoom((z) => Math.min(8, z * 1.5))}>
-          放大
-        </button>
+              已校对
+            </span>
+            绿
+          </span>
+          <p className="reviewed-progress mono" data-testid="reviewed-progress">
+            已校对 {progress.done} / 总 {progress.total}
+          </p>
+        </div>
+        <div className="review-subbar-right">
+          <button
+            type="button"
+            className="btn-sm btn-pink"
+            aria-label={playing ? '暂停' : '播放'}
+            onClick={() => setPlaying((value) => !value)}
+          >
+            <span aria-hidden="true">{playing ? '⏸' : '▶'}</span> {playing ? '暂停' : '播放'}
+          </button>
+          {instrumentalSrc && vocalSrc && (
+            <label className="track-select">
+              <select
+                aria-label="播放音轨"
+                value={audioTrack}
+                onChange={(e) => setAudioTrack(e.target.value as 'instrumental' | 'vocal')}
+              >
+                <option value="instrumental">伴奏</option>
+                <option value="vocal">人声</option>
+              </select>
+            </label>
+          )}
+          <p className="time-display" data-testid="time-display">
+            {clock(currentMs)} / {clock(durationMs)}
+          </p>
+          <div className="zoom-controls">
+            <button type="button" onClick={() => setZoom((z) => Math.max(0.25, z / 1.5))}>
+              −
+            </button>
+            <span className="mono" style={{ fontSize: 11, alignSelf: 'center', color: 'var(--text-muted)' }}>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button type="button" onClick={() => setZoom((z) => Math.min(8, z * 1.5))}>
+              +
+            </button>
+          </div>
+        </div>
       </div>
       {viewContent}
+      <div className="review-actions">
+        <button type="button" className="review-save" onClick={save}>
+          保存时间轴
+        </button>
+        {onPackage && (
+          <button
+            type="button"
+            className="review-package"
+            onClick={() => void onPackage(state.timeline)}
+          >
+            打包 .kpkg
+          </button>
+        )}
+      </div>
       {lineForDialog && (
         <SegmentEditor
           line={lineForDialog}
+          index={state.timeline.lines.findIndex((l) => l.id === lineForDialog.id) + 1}
+          currentMs={currentMs}
           voicePeaks={vocalPeaks}
           durationMs={durationMs}
           onCommit={commit}
           onClose={() => setEditingLineId(null)}
+          onAudition={seekTo}
         />
-      )}
-      <button type="button" className="review-save" onClick={save}>
-        保存时间轴
-      </button>
-      {onPackage && (
-        <button
-          type="button"
-          className="review-package"
-          onClick={() => void onPackage(state.timeline)}
-        >
-          打包 .kpkg
-        </button>
       )}
     </section>
   );

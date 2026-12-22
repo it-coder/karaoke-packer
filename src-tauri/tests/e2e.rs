@@ -90,10 +90,7 @@ fn e2e_smoke_create_decode_split_transcribe_validate_package() {
     // 1. 真实 WAV fixture + 创建项目
     let source = base.join("song.wav");
     write_wav(&source, 44_100, 44_100, 2, 0.1);
-    let state = AppState {
-        projects: Mutex::new(HashMap::new()),
-        base_dir: base.to_path_buf(),
-    };
+    let state = AppState::new(base.to_path_buf()).unwrap();
     let dto = create_project_in(&state, &source).unwrap();
     assert_eq!(dto.stage, Stage::Draft);
     let project = state

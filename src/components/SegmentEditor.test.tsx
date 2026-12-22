@@ -81,6 +81,34 @@ describe('SegmentEditor', () => {
     ]);
   });
 
+  it('点击标尺/片段条/词块触发实时试听（seek + 播放区间）', () => {
+    const onAudition = vi.fn();
+    render(
+      <SegmentEditor
+        line={makeLine()}
+        voicePeaks={[]}
+        durationMs={10_000}
+        onCommit={vi.fn()}
+        onClose={vi.fn()}
+        onAudition={onAudition}
+      />,
+    );
+
+    const ruler = screen.getByTestId('seg-ruler');
+    // jsdom 默认 rect 宽高为 0；显式提供宽度以便计算点击位置。
+    ruler.getBoundingClientRect = () => ({ left: 0, width: 5000, right: 5000, top: 0, bottom: 38, height: 38, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.click(ruler, { clientX: 2500 });
+    expect(onAudition).toHaveBeenLastCalledWith(2500, 3000);
+
+    const bar = screen.getByLabelText('片段条');
+    bar.getBoundingClientRect = () => ({ left: 0, width: 5000, right: 5000, top: 0, bottom: 44, height: 44, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.click(bar, { clientX: 3000 });
+    expect(onAudition).toHaveBeenLastCalledWith(3000, 3000);
+
+    fireEvent.click(screen.getByTestId('seg-block-0'));
+    expect(onAudition).toHaveBeenLastCalledWith(1000, 2000);
+  });
+
   it('cancel does not commit', () => {
     const { onCommit, onClose } = setup();
     fireEvent.change(screen.getByTestId('seg-text-0'), { target: { value: '不保存' } });

@@ -62,6 +62,30 @@ describe('LyricTrack', () => {
     expect(screen.getByText('再次见面')).toBeTruthy();
   });
 
+  it('渲染蓝/橙时间胶囊、词块两态与词数，点词块打开片段编辑弹窗', () => {
+    const onOpenSegment = vi.fn();
+    const line = {
+      ...singleLineTimeline.lines[0],
+      words: [
+        { text: '你好', startMs: 1000, endMs: 2000, reviewed: true },
+        { text: '世界', startMs: 2000, endMs: 3000, reviewed: false },
+      ],
+    };
+    render(
+      <LyricTrack
+        timeline={{ ...singleLineTimeline, lines: [line] }}
+        onOpenSegment={onOpenSegment}
+      />,
+    );
+
+    expect(screen.getByText('« 1.0s »')).toBeTruthy();
+    expect(screen.getByText('⏱2.0s')).toBeTruthy();
+    expect(screen.getByText('2 词')).toBeTruthy();
+    expect(screen.getByTestId('lyric-word-l1-0').className).toContain('reviewed');
+    fireEvent.click(screen.getByTestId('lyric-word-l1-1'));
+    expect(onOpenSegment).toHaveBeenCalledWith('l1');
+  });
+
   it('edits word text on double click and commits on Enter', () => {
     const onEditWord = vi.fn();
     render(<LyricTrack timeline={singleLineTimeline} onEditWord={onEditWord} />);

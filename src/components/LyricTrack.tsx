@@ -2,22 +2,15 @@ import { useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { Timeline } from '../types';
 
-function formatMs(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
-
 export interface LyricTrackProps {
   timeline: Timeline;
-  /** 不传任何回调时保持阶段 3 的只读展示。 */
+  /** 不传任何回调时保持只读展示。 */
   onEditWord?: (lineId: string, wordIndex: number, text: string) => void;
   /** 高亮模式：点词只切校对状态，不进入文字编辑。 */
   onToggleReviewed?: (lineId: string, wordIndex: number) => void;
   /** 删除模式：点词删除该词。 */
   onDeleteWord?: (lineId: string, wordIndex: number) => void;
-  /** 点行打开片段编辑弹窗。 */
+  /** 点行/词块打开片段编辑弹窗。 */
   onOpenSegment?: (lineId: string) => void;
   /** 行首播放：从该行 startMs 开始。 */
   onLinePlay?: (lineId: string, startMs: number) => void;
@@ -28,8 +21,12 @@ export interface LyricTrackProps {
     edge: 'start' | 'end',
     ms: number,
   ) => void;
-  /** 拖拽换算比例（像素/毫秒）。 */
+  /** 拖拽换算比例（像素/毫秒，容器宽度未知时的回退）。 */
   pxPerMs?: number;
+  /** 总时长：提供时按容器宽度百分比换算拖拽（§6.8 统一坐标系）。 */
+  durationMs?: number;
+  /** 高级档显示词块起止时间。 */
+  showWordTimes?: boolean;
 }
 
 type WordEdit = { lineId: string; index: number; value: string };
@@ -41,6 +38,10 @@ type WordDrag = {
   originMs: number;
 };
 
+function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
 export function LyricTrack({
   timeline,
   onEditWord,
@@ -50,9 +51,12 @@ export function LyricTrack({
   onLinePlay,
   onWordBoundary,
   pxPerMs = 0.08,
+  durationMs,
+  showWordTimes = false,
 }: LyricTrackProps) {
   const [wordEdit, setWordEdit] = useState<WordEdit | null>(null);
   const dragRef = useRef<WordDrag | null>(null);
+  const wordsRef = useRef<HTMLDivElement | null>(null);
 
   function startDrag(
     event: ReactPointerEvent<HTMLSpanElement>,
@@ -69,7 +73,10 @@ export function LyricTrack({
   function moveDrag(event: ReactPointerEvent<HTMLSpanElement>) {
     const drag = dragRef.current;
     if (!drag || !onWordBoundary) return;
-    const deltaMs = Math.round((event.clientX - drag.originX) / pxPerMs);
+    const deltaPx = event.clientX - drag.originX;
+    const width = wordsRef.current?.getBoundingClientRect().width ?? 0;
+    const deltaMs =
+      durationMs && width > 0 ? Math.round((deltaPx / width) * durationMs) : Math.round(deltaPx / pxPerMs);
     onWordBoundary(drag.lineId, drag.index, drag.edge, drag.originMs + deltaMs);
   }
 
@@ -91,33 +98,24 @@ export function LyricTrack({
         >
           <button
             type="button"
-            className="line-play"
+            className="line-play playtri"
             aria-label={`播放 ${line.text}`}
             onClick={onLinePlay ? () => onLinePlay(line.id, line.startMs) : undefined}
           >
-            ▶
+            ▷
           </button>
-          {onOpenSegment && (
-            <button
-              type="button"
-              className="line-segment"
-              data-testid={`segment-open-${line.id}`}
-              onClick={() => onOpenSegment(line.id)}
-            >
-              编辑片段
-            </button>
-          )}
-          <span className="line-time">
-            {formatMs(line.startMs)} – {formatMs(line.endMs)}
-          </span>
+          <div className="line-capsules">
+            <span className="cap-start">« {formatSeconds(line.startMs)} »</span>
+            <span className="cap-dur">⏱{formatSeconds(line.endMs - line.startMs)}</span>
+          </div>
           <span
-            className={`line-text${onOpenSegment ? ' line-text-open' : ''}`}
+            className={`line-text sr-only${onOpenSegment ? ' line-text-open' : ''}`}
             data-testid={`line-text-${line.id}`}
             onClick={onOpenSegment ? () => onOpenSegment(line.id) : undefined}
           >
             {line.text}
           </span>
-          <div className="line-words">
+          <div className="line-words" ref={wordsRef}>
             {line.words.map((word, index) =>
               wordEdit?.lineId === line.id && wordEdit.index === index ? (
                 <input
@@ -136,7 +134,10 @@ export function LyricTrack({
                   }}
                 />
               ) : (
-                <span className="lyric-word-wrap" key={`${line.id}-w${index}`}>
+                <span
+                  className={`lyric-word-wrap${showWordTimes ? ' has-times' : ''}`}
+                  key={`${line.id}-w${index}`}
+                >
                   {onWordBoundary && (
                     <span
                       className="word-edge word-edge-start"
@@ -147,14 +148,16 @@ export function LyricTrack({
                     />
                   )}
                   <span
-                    className={`lyric-word${word.reviewed ? ' reviewed' : ''}`}
+                    className={`lyric-word word${word.reviewed ? ' reviewed word-reviewed' : ''}`}
                     data-testid={`lyric-word-${line.id}-${index}`}
                     onClick={
                       onDeleteWord
                         ? () => onDeleteWord(line.id, index)
                         : onToggleReviewed
                           ? () => onToggleReviewed(line.id, index)
-                          : undefined
+                          : onOpenSegment
+                            ? () => onOpenSegment(line.id)
+                            : undefined
                     }
                     onDoubleClick={
                       onEditWord && !onToggleReviewed && !onDeleteWord
@@ -164,6 +167,11 @@ export function LyricTrack({
                   >
                     {word.text}
                   </span>
+                  {showWordTimes && (
+                    <span className="word-time">
+                      {(word.startMs / 1000).toFixed(1)}–{(word.endMs / 1000).toFixed(1)}
+                    </span>
+                  )}
                   {onWordBoundary && (
                     <span
                       className="word-edge word-edge-end"
@@ -177,6 +185,7 @@ export function LyricTrack({
               ),
             )}
           </div>
+          <span className="line-count mono dim">{line.words.length} 词</span>
         </div>
       ))}
     </section>

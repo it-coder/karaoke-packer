@@ -3,25 +3,26 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { Timeline } from './types';
 
 const api = vi.hoisted(() => ({
-  createProject: vi.fn(),
+  listProjects: vi.fn(),
+  createProjectConfigured: vi.fn(),
+  getProject: vi.fn(),
+  updateProjectConfig: vi.fn(),
   decodeAndSplit: vi.fn(),
   transcribeProject: vi.fn(),
   getPeaks: vi.fn(),
+  getTimeline: vi.fn(),
   packageProject: vi.fn(),
   saveTimeline: vi.fn(),
+  deleteProject: vi.fn(),
+  getSettings: vi.fn(),
+  updateSettings: vi.fn(),
+  confirmMigration: vi.fn(),
 }));
 const dialogOpen = vi.hoisted(() => vi.fn());
 const waveCreate = vi.hoisted(() => vi.fn());
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: dialogOpen }));
-vi.mock('./api', () => ({
-  createProject: api.createProject,
-  decodeAndSplit: api.decodeAndSplit,
-  transcribeProject: api.transcribeProject,
-  getPeaks: api.getPeaks,
-  packageProject: api.packageProject,
-  saveTimeline: api.saveTimeline,
-}));
+vi.mock('./api', () => api);
 vi.mock('wavesurfer.js', () => ({
   default: { create: (...args: unknown[]) => waveCreate(...args) },
 }));
@@ -46,36 +47,86 @@ function makeTimeline(): Timeline {
   };
 }
 
+function project(stage: string) {
+  return {
+    id: 'p1',
+    stage,
+    source: '/songs/demo.mp3',
+    title: '标题',
+    artist: '歌手',
+    model: 'medium',
+    createdAt: 1_000,
+    durationMs: 10_000,
+    packagePath: null,
+    vocalPath: null,
+    instrumentalPath: null,
+  };
+}
+
 const OUTPUT = '/tmp/projects/p1/work/p1.kpkg';
 
 beforeEach(() => {
-  dialogOpen.mockReset().mockResolvedValue('/songs/demo.mp3');
-  api.createProject.mockReset().mockResolvedValue({
-    id: 'p1',
-    stage: 'draft',
-    source: '/songs/demo.mp3',
+  Object.values(api).forEach((fn) => fn.mockReset());
+  api.getSettings.mockResolvedValue({
+    workspaceDir: '/workspace',
+    defaultModel: 'medium',
+    exportDir: null,
+    ffmpegPath: null,
   });
-  api.decodeAndSplit.mockReset().mockResolvedValue({
+  api.updateSettings.mockResolvedValue({ needsMigration: false, affected: 0 });
+  api.confirmMigration.mockResolvedValue(undefined);
+  api.listProjects.mockResolvedValue([{ ...project('draft'), createdAt: 1_000 }]);
+  api.createProjectConfigured.mockResolvedValue(project('draft'));
+  api.getProject.mockResolvedValue(project('draft'));
+  api.updateProjectConfig.mockImplementation((_id, title, artist, model) =>
+    Promise.resolve({ ...project('draft'), title, artist, model }),
+  );
+  api.decodeAndSplit.mockResolvedValue({
     vocalsPath: 'vocals.wav',
     instrumentalPath: 'instrumental.wav',
     durationMs: 10_000,
   });
-  api.transcribeProject.mockReset().mockResolvedValue(makeTimeline());
-  api.getPeaks.mockReset().mockResolvedValue([0.1, 0.2]);
-  api.packageProject.mockReset().mockResolvedValue(OUTPUT);
-  api.saveTimeline.mockReset().mockResolvedValue(undefined);
+  api.transcribeProject.mockResolvedValue(makeTimeline());
+  api.getPeaks.mockResolvedValue([0.1, 0.2]);
+  api.getTimeline.mockResolvedValue(makeTimeline());
+  api.packageProject.mockResolvedValue(OUTPUT);
+  api.saveTimeline.mockResolvedValue(undefined);
+  api.deleteProject.mockResolvedValue(undefined);
+  dialogOpen.mockReset().mockResolvedValue('/songs/demo.mp3');
   waveCreate.mockReset().mockReturnValue({ on: vi.fn(() => vi.fn()), destroy: vi.fn() });
 });
 afterEach(() => cleanup());
 
-async function reachReview(): Promise<void> {
+async function reachReview(firstTitle = '标题'): Promise<void> {
   render(<App />);
-  fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
-  await screen.findByRole('button', { name: /^打包/ });
+  await screen.findByText(firstTitle);
+  fireEvent.click(screen.getByText(firstTitle));
+  await screen.findByRole('button', { name: '开始解析' });
+  fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+  await screen.findByRole('button', { name: '进入审核' });
+  fireEvent.click(screen.getByRole('button', { name: '进入审核' }));
+  await screen.findByLabelText('歌词审核');
 }
 
-describe('App 端到端串联', () => {
-  it('打包按钮调用 packageProject 并展示输出路径与完成阶段', async () => {
+describe('App 应用级流程', () => {
+  it('渲染暗色工作台标题栏与全局设置状态栏', async () => {
+    api.getSettings.mockResolvedValue({
+      workspaceDir: '/workspace',
+      defaultModel: 'small',
+      exportDir: '/exports',
+      ffmpegPath: '/usr/bin/ffmpeg',
+    });
+    render(<App />);
+
+    expect(await screen.findByTestId('app-titlebar')).toBeTruthy();
+    const status = await screen.findByTestId('app-statusbar');
+    expect(status.textContent).toContain('/workspace');
+    expect(status.textContent).toContain('small');
+    expect(status.textContent).toContain('/exports');
+    expect(status.textContent).toContain('/usr/bin/ffmpeg');
+  });
+
+  it('首页 → 详情 → 解析 → 进入审核 → 打包', async () => {
     await reachReview();
 
     fireEvent.click(screen.getByRole('button', { name: /^打包/ }));
@@ -91,34 +142,34 @@ describe('App 端到端串联', () => {
     expect(screen.getByTestId('stage-packaged').getAttribute('data-active')).toBe('true');
   });
 
-  it('模型可配置：选择的模型传给 transcribeProject', async () => {
+  it('模型可配置：详情配置的模型传给 transcribeProject', async () => {
     render(<App />);
-    fireEvent.change(screen.getByLabelText('识别模型'), { target: { value: 'base' } });
-    fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
-    await screen.findByRole('button', { name: /^打包/ });
+    await screen.findByText('标题');
+    fireEvent.click(screen.getByText('标题'));
+    await screen.findByRole('button', { name: '开始解析' });
 
+    fireEvent.change(screen.getByLabelText('识别模型'), { target: { value: 'base' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await screen.findByRole('button', { name: '进入审核' });
     expect(api.transcribeProject).toHaveBeenCalledWith('p1', 'base');
   });
 
-  it('新建项目重置状态，可连续处理下一首', async () => {
+  it('返回列表后可打开另一任务', async () => {
+    api.listProjects.mockResolvedValue([
+      { ...project('draft'), id: 'p1', title: '标题' },
+      { ...project('reviewing'), id: 'p2', title: '第二个' },
+    ]);
+    api.getProject.mockImplementation((id: string) =>
+      Promise.resolve(id === 'p2' ? { ...project('reviewing'), id: 'p2', title: '第二个' } : project('draft')),
+    );
     await reachReview();
-    fireEvent.click(screen.getByRole('button', { name: /^打包/ }));
-    await screen.findByText(OUTPUT);
+    fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '新建项目' }));
+    fireEvent.click(await screen.findByText('第二个'));
 
-    // 回到 draft：审核页与打包路径都消失。
-    expect(screen.queryByRole('button', { name: /^打包/ })).toBeNull();
-    expect(screen.queryByText(OUTPUT)).toBeNull();
-    expect(screen.getByTestId('stage-draft').getAttribute('data-active')).toBe('true');
-
-    // 再导入一首（第二个 id）仍能走到审核。
-    api.createProject.mockResolvedValueOnce({
-      id: 'p2', stage: 'draft', source: '/songs/next.mp3',
-    });
-    fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
-    await screen.findByRole('button', { name: /^打包/ });
-    expect(api.transcribeProject).toHaveBeenCalledWith('p2', 'medium');
+    await screen.findByRole('button', { name: '进入审核' });
+    expect(api.getProject).toHaveBeenCalledWith('p2');
   });
 
   it('命令错误展示在顶部 banner（人类可读）', async () => {
