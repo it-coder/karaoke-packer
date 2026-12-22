@@ -22,6 +22,7 @@ export interface ReviewEditorProps {
   vocalPeaks?: number[];
   instrumentalPeaks?: number[];
   /** 审核页播放用的音轨 asset URL（由 App 转换）；缺省时播放按钮不产生声音。 */
+  originalSrc?: string;
   vocalSrc?: string;
   instrumentalSrc?: string;
   /** 外部可指定初始视图档位（对照模式即 waveform）。 */
@@ -42,6 +43,7 @@ export function ReviewEditor({
   projectId,
   vocalPeaks = [],
   instrumentalPeaks = [],
+  originalSrc,
   vocalSrc,
   instrumentalSrc,
   view,
@@ -56,7 +58,7 @@ export function ReviewEditor({
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [currentMs, setCurrentMs] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [audioTrack, setAudioTrack] = useState<'instrumental' | 'vocal'>('instrumental');
+  const [audioTrack, setAudioTrack] = useState<'original' | 'instrumental' | 'vocal'>('original');
   const [zoom, setZoom] = useState(1);
   const [auditionEndMs, setAuditionEndMs] = useState<number | null>(null);
   const previousView = useRef<ReviewView>(view ?? 'advanced');
@@ -68,7 +70,12 @@ export function ReviewEditor({
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const activeSrc =
-    audioTrack === 'vocal' && vocalSrc ? vocalSrc : (instrumentalSrc ?? vocalSrc);
+    (audioTrack === 'original' && originalSrc) ||
+    (audioTrack === 'vocal' && vocalSrc) ||
+    (audioTrack === 'instrumental' && instrumentalSrc) ||
+    originalSrc ||
+    instrumentalSrc ||
+    vocalSrc;
 
   useEffect(() => {
     if (view) setViewState(view);
@@ -236,6 +243,8 @@ export function ReviewEditor({
   const lyricProps = {
     timeline: state.timeline,
     durationMs,
+    currentMs,
+    onRulerSeek: (ms: number) => seekTo(ms),
     onOpenSegment: (lineId: string) => setEditingLineId(lineId),
     onLinePlay: (_lineId: string, startMs: number) => seekTo(startMs),
     pxPerMs: 0.08 * zoom,
@@ -372,15 +381,16 @@ export function ReviewEditor({
           >
             <span aria-hidden="true">{playing ? '⏸' : '▶'}</span> {playing ? '暂停' : '播放'}
           </button>
-          {instrumentalSrc && vocalSrc && (
+          {originalSrc && (instrumentalSrc || vocalSrc) && (
             <label className="track-select">
               <select
                 aria-label="播放音轨"
                 value={audioTrack}
-                onChange={(e) => setAudioTrack(e.target.value as 'instrumental' | 'vocal')}
+                onChange={(e) => setAudioTrack(e.target.value as 'original' | 'instrumental' | 'vocal')}
               >
-                <option value="instrumental">伴奏</option>
-                <option value="vocal">人声</option>
+                <option value="original">原曲</option>
+                {instrumentalSrc && <option value="instrumental">伴奏</option>}
+                {vocalSrc && <option value="vocal">人声</option>}
               </select>
             </label>
           )}

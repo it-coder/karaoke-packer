@@ -78,6 +78,8 @@ pub struct ProjectDto {
     /// 分离后的人声/伴奏 WAV 路径（存在时返回），供审核页重启后恢复播放。
     pub vocal_path: Option<String>,
     pub instrumental_path: Option<String>,
+    /// 原曲音轨：优先解码后的 work/input.wav，否则原始音频文件。
+    pub original_path: Option<String>,
 }
 
 /// 首页任务列表用的精简 DTO。
@@ -105,6 +107,27 @@ fn to_dto(project: &Project) -> ProjectDto {
         package_path: package_path_for(project),
         vocal_path: existing_stem(project, "vocals.wav"),
         instrumental_path: existing_stem(project, "instrumental.wav"),
+        original_path: original_audio_path(project),
+    }
+}
+
+/// 审核页默认播放原曲：解码后的 PCM WAV 兼容性最好，未解码时回退原始音频。
+fn original_audio_path(project: &Project) -> Option<String> {
+    let wav = project.work_dir().join("input.wav");
+    let path = if wav.exists() { wav } else { project.source.clone() };
+    path.exists().then(|| path.to_string_lossy().into_owned())
+}
+
+/// 放行审核页播放所需的本地文件：原曲、分轨与解码 WAV。
+fn allow_audio_assets(app: &tauri::AppHandle, project: &Project) {
+    let scope = tauri::Manager::asset_protocol_scope(app);
+    for dir in [project.stems_dir(), project.work_dir()] {
+        if let Err(err) = scope.allow_directory(dir, true) {
+            log::warn!("asset 协议放行目录失败: {err}");
+        }
+    }
+    if let Err(err) = scope.allow_file(project.source.clone()) {
+        log::warn!("asset 协议放行原始音频失败: {err}");
     }
 }
 
@@ -577,10 +600,8 @@ pub fn get_project(
     app: tauri::AppHandle,
 ) -> Result<ProjectDto, String> {
     let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
-    // 重启后继续审核：重新放行项目 stems 目录，否则 <audio> 无法播放分轨。
-    if let Err(err) = tauri::Manager::asset_protocol_scope(&app).allow_directory(project.stems_dir(), true) {
-        log::warn!("asset 协议放行 stems 目录失败: {err}");
-    }
+    // 重启后继续审核：重新放行原曲与分轨，否则 <audio> 无法播放。
+    allow_audio_assets(&app, &project);
     let mut dto = to_dto(&project);
     // 自定义导出目录时 work/ 下没有包，补查 exportDir。
     if dto.package_path.is_none() {
@@ -660,10 +681,8 @@ pub async fn decode_and_split(
 ) -> Result<SplitResultDto, String> {
     // 持锁期间仅克隆路径，随后立刻释放，长任务在 blocking 线程执行。
     let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
-    // 审核页通过 asset 协议播放分轨 WAV：运行时把该项目 stems 目录加入允许范围。
-    if let Err(err) = tauri::Manager::asset_protocol_scope(&app).allow_directory(project.stems_dir(), true) {
-        log::warn!("asset 协议放行 stems 目录失败（审核页将无法播放）: {err}");
-    }
+    // 审核页通过 asset 协议播放原曲与分轨：运行时放行对应文件/目录。
+    allow_audio_assets(&app, &project);
     set_stage(&state, &project_id, Stage::Separating);
     let source = project.source.clone();
     let work_dir = project.work_dir();
@@ -1152,6 +1171,7 @@ mod tests {
             package_path: None,
             vocal_path: None,
             instrumental_path: None,
+            original_path: None,
         };
         let json = serde_json::to_value(&dto).unwrap();
         assert_eq!(json["id"], "p1");
@@ -1301,5 +1321,24 @@ mod tests {
         assert_eq!(std::fs::read(to.join("root.txt")).unwrap(), b"root");
         assert_eq!(std::fs::read(to.join("nested/child.txt")).unwrap(), b"child");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn original_audio_path_prefers_decoded_wav_and_falls_back_to_source() {
+        let (state, tmp) = test_state();
+        let source = tmp.path().join("song.flac");
+        std::fs::write(&source, b"fake-flac").unwrap();
+        let dto = create_project_in(&state, &source).unwrap();
+        let project = state.projects.lock().unwrap().get(&dto.id).unwrap().clone();
+        // 未解码时回退到原始音频文件。
+        assert_eq!(super::original_audio_path(&project).as_deref(), Some(source.to_str().unwrap()));
+
+        let input_wav = project.work_dir().join("input.wav");
+        std::fs::write(&input_wav, b"RIFF").unwrap();
+        assert_eq!(
+            super::original_audio_path(&project).as_deref(),
+            Some(input_wav.to_str().unwrap()),
+            "解码后应优先播放原曲无损 WAV"
+        );
     }
 }

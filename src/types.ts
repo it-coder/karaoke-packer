@@ -22,6 +22,7 @@ export interface ProjectDto {
   packagePath: string | null;
   vocalPath: string | null;
   instrumentalPath: string | null;
+  originalPath: string | null;
 }
 
 /** v0.7：全局设置 DTO。 */

@@ -37,6 +37,7 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [vocalPeaks, setVocalPeaks] = useState<number[]>([]);
   const [instrumentalPeaks, setInstrumentalPeaks] = useState<number[]>([]);
+  const [originalSrc, setOriginalSrc] = useState<string | undefined>(undefined);
   const [vocalSrc, setVocalSrc] = useState<string | undefined>(undefined);
   const [instrumentalSrc, setInstrumentalSrc] = useState<string | undefined>(undefined);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -57,7 +58,8 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
         setArtist(p.artist);
         setModel(p.model);
         setPackagePath(p.packagePath);
-        // 重启后从落盘元数据恢复 stems 播放路径。
+        // 重启后从落盘元数据恢复原曲与分轨播放路径。
+        if (p.originalPath) setOriginalSrc(audioFileSrc(p.originalPath));
         if (p.vocalPath) setVocalSrc(audioFileSrc(p.vocalPath));
         if (p.instrumentalPath) setInstrumentalSrc(audioFileSrc(p.instrumentalPath));
       } catch (e) {
@@ -91,6 +93,10 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
       setStage('transcribing');
       await transcribeProject(projectId, model);
       setStage('reviewing');
+      const fresh = await getProject(projectId);
+      if (fresh.originalPath) setOriginalSrc(audioFileSrc(fresh.originalPath));
+      if (fresh.vocalPath) setVocalSrc(audioFileSrc(fresh.vocalPath));
+      if (fresh.instrumentalPath) setInstrumentalSrc(audioFileSrc(fresh.instrumentalPath));
       const [vocals, instrumental] = await Promise.all([
         getPeaks(projectId, 'vocals'),
         getPeaks(projectId, 'instrumental'),
@@ -107,13 +113,17 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
   async function enterReview() {
     setBusy(true);
     try {
-      const [tl, vocals, instrumental] = await Promise.all([
+      const [fresh, tl, vocals, instrumental] = await Promise.all([
+        getProject(projectId),
         getTimeline(projectId),
         vocalPeaks.length ? Promise.resolve(vocalPeaks) : getPeaks(projectId, 'vocals'),
         instrumentalPeaks.length
           ? Promise.resolve(instrumentalPeaks)
           : getPeaks(projectId, 'instrumental'),
       ]);
+      if (fresh.originalPath) setOriginalSrc(audioFileSrc(fresh.originalPath));
+      if (fresh.vocalPath) setVocalSrc(audioFileSrc(fresh.vocalPath));
+      if (fresh.instrumentalPath) setInstrumentalSrc(audioFileSrc(fresh.instrumentalPath));
       setTimeline(tl);
       setVocalPeaks(vocals);
       setInstrumentalPeaks(instrumental);
@@ -209,6 +219,7 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
           projectId={projectId}
           vocalPeaks={vocalPeaks}
           instrumentalPeaks={instrumentalPeaks}
+          originalSrc={originalSrc}
           vocalSrc={vocalSrc}
           instrumentalSrc={instrumentalSrc}
           onPackage={handlePackage}

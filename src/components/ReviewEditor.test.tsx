@@ -104,16 +104,18 @@ describe('ReviewEditor', () => {
     expect(screen.getByRole('dialog', { name: '片段编辑' })).toBeTruthy();
   });
 
-  it('plays the instrumental audio element when line play is clicked', async () => {
+  it('plays the original music by default when line play is clicked', async () => {
     render(
       <ReviewEditor
         timeline={makeTimeline()}
+        originalSrc="asset://localhost/input.wav"
         instrumentalSrc="asset://localhost/instrumental.wav"
         vocalSrc="asset://localhost/vocals.wav"
       />,
     );
     const audio = screen.getByTestId('review-audio') as HTMLAudioElement;
-    expect(audio.getAttribute('src')).toBe('asset://localhost/instrumental.wav');
+    expect(audio.getAttribute('src')).toBe('asset://localhost/input.wav');
+    expect((screen.getByLabelText('播放音轨') as HTMLSelectElement).value).toBe('original');
     vi.mocked(HTMLMediaElement.prototype.play).mockClear();
     vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
 
@@ -126,7 +128,7 @@ describe('ReviewEditor', () => {
     await waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled());
   });
 
-  it('switches audio source between instrumental and vocal', () => {
+  it('falls back to instrumental when originalSrc is absent', () => {
     render(
       <ReviewEditor
         timeline={makeTimeline()}
@@ -134,11 +136,50 @@ describe('ReviewEditor', () => {
         vocalSrc="asset://localhost/vocals.wav"
       />,
     );
+    const audio = screen.getByTestId('review-audio') as HTMLAudioElement;
+    expect(audio.getAttribute('src')).toBe('asset://localhost/instrumental.wav');
+  });
+
+  it('switches audio source between original, instrumental and vocal', () => {
+    render(
+      <ReviewEditor
+        timeline={makeTimeline()}
+        originalSrc="asset://localhost/input.wav"
+        instrumentalSrc="asset://localhost/instrumental.wav"
+        vocalSrc="asset://localhost/vocals.wav"
+      />,
+    );
+    const audio = screen.getByTestId('review-audio') as HTMLAudioElement;
 
     fireEvent.change(screen.getByLabelText('播放音轨'), { target: { value: 'vocal' } });
-
-    const audio = screen.getByTestId('review-audio') as HTMLAudioElement;
     expect(audio.getAttribute('src')).toBe('asset://localhost/vocals.wav');
+
+    fireEvent.change(screen.getByLabelText('播放音轨'), { target: { value: 'instrumental' } });
+    expect(audio.getAttribute('src')).toBe('asset://localhost/instrumental.wav');
+
+    fireEvent.change(screen.getByLabelText('播放音轨'), { target: { value: 'original' } });
+    expect(audio.getAttribute('src')).toBe('asset://localhost/input.wav');
+  });
+
+  it('shows a lyric ruler with a playhead and highlights the active line and word', () => {
+    render(
+      <ReviewEditor
+        timeline={makeTimeline()}
+        originalSrc="asset://localhost/input.wav"
+        view="advanced"
+      />,
+    );
+
+    expect(screen.getByTestId('lyric-ruler')).toBeTruthy();
+    const head = screen.getByTestId('lyric-playhead');
+    expect(head.style.left).toBe('0%');
+
+    fireEvent.click(screen.getByTestId('lyric-ruler-tick-2000'));
+
+    expect(head.style.left).toBe('20%');
+    expect(screen.getByTestId('lyric-line-l1').className).toContain('is-active');
+    expect(screen.getByTestId('lyric-word-l1-1').className).toContain('is-playing');
+    expect(screen.getByTestId('time-display').textContent).toContain('00:02');
   });
 
   it('save button writes the timeline through saveTimeline', async () => {

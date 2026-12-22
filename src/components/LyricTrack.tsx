@@ -27,6 +27,10 @@ export interface LyricTrackProps {
   durationMs?: number;
   /** 高级档显示词块起止时间。 */
   showWordTimes?: boolean;
+  /** 当前播放时间（毫秒）：驱动标尺播放头与当前行/词高亮。 */
+  currentMs?: number;
+  /** 点击标尺或刻度时跳转到对应毫秒。 */
+  onRulerSeek?: (ms: number) => void;
 }
 
 type WordEdit = { lineId: string; index: number; value: string };
@@ -42,6 +46,25 @@ function formatSeconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function clock(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function rulerTicks(durationMs: number): number[] {
+  if (durationMs <= 0) return [];
+  const step =
+    durationMs <= 30_000 ? 2_000
+      : durationMs <= 60_000 ? 5_000
+        : durationMs <= 180_000 ? 10_000
+          : durationMs <= 600_000 ? 30_000
+            : 60_000;
+  const ticks: number[] = [];
+  for (let ms = 0; ms < durationMs; ms += step) ticks.push(ms);
+  ticks.push(durationMs);
+  return ticks;
+}
+
 export function LyricTrack({
   timeline,
   onEditWord,
@@ -53,6 +76,8 @@ export function LyricTrack({
   pxPerMs = 0.08,
   durationMs,
   showWordTimes = false,
+  currentMs,
+  onRulerSeek,
 }: LyricTrackProps) {
   const [wordEdit, setWordEdit] = useState<WordEdit | null>(null);
   const dragRef = useRef<WordDrag | null>(null);
@@ -88,12 +113,56 @@ export function LyricTrack({
     return <p className="lyric-empty">未识别到歌词</p>;
   }
 
+  const ticks = rulerTicks(durationMs ?? 0);
+  const playheadPercent = durationMs && currentMs !== undefined
+    ? Math.min(100, Math.max(0, (currentMs / durationMs) * 100))
+    : null;
+
   return (
     <section className="lyric-track" aria-label="歌词时间轴初稿">
-      {timeline.lines.map((line) => (
+      {ticks.length > 0 && (
+        <div
+          className="lyric-ruler"
+          data-testid="lyric-ruler"
+          onClick={(event) => {
+            if (!onRulerSeek || !durationMs) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const ratio = (event.clientX - rect.left) / rect.width;
+            onRulerSeek(Math.round(Math.min(1, Math.max(0, ratio)) * durationMs));
+          }}
+        >
+          {ticks.map((ms) => (
+            <button
+              type="button"
+              key={ms}
+              className="lyric-ruler-tick"
+              data-testid={`lyric-ruler-tick-${ms}`}
+              style={{ left: `${(ms / durationMs!) * 100}%` }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRulerSeek?.(ms);
+              }}
+            >
+              <span className="mono">{clock(ms)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {playheadPercent !== null && (
+        <div
+          className="lyric-playhead"
+          data-testid="lyric-playhead"
+          style={{ left: `${playheadPercent}%` }}
+        />
+      )}
+      {timeline.lines.map((line) => {
+        const lineActive =
+          currentMs !== undefined && currentMs >= line.startMs && currentMs <= line.endMs;
+        return (
         <div
           key={line.id}
-          className="lyric-line"
+          className={`lyric-line${lineActive ? ' is-active' : ''}`}
           data-testid={`lyric-line-${line.id}`}
         >
           <button
@@ -116,8 +185,10 @@ export function LyricTrack({
             {line.text}
           </span>
           <div className="line-words" ref={wordsRef}>
-            {line.words.map((word, index) =>
-              wordEdit?.lineId === line.id && wordEdit.index === index ? (
+            {line.words.map((word, index) => {
+              const wordPlaying =
+                lineActive && currentMs !== undefined && currentMs >= word.startMs && currentMs <= word.endMs;
+              return wordEdit?.lineId === line.id && wordEdit.index === index ? (
                 <input
                   key={`${line.id}-w${index}`}
                   className="lyric-word-input"
@@ -148,7 +219,7 @@ export function LyricTrack({
                     />
                   )}
                   <span
-                    className={`lyric-word word${word.reviewed ? ' reviewed word-reviewed' : ''}`}
+                    className={`lyric-word word${word.reviewed ? ' reviewed word-reviewed' : ''}${wordPlaying ? ' is-playing' : ''}`}
                     data-testid={`lyric-word-${line.id}-${index}`}
                     onClick={
                       onDeleteWord
@@ -182,12 +253,13 @@ export function LyricTrack({
                     />
                   )}
                 </span>
-              ),
-            )}
+              );
+            })}
           </div>
           <span className="line-count mono dim">{line.words.length} 词</span>
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 }
