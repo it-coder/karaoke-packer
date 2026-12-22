@@ -30,24 +30,43 @@ impl Default for Settings {
     }
 }
 
+/// 兼容历史误把 settings.json 建成目录的旧安装：定位到内层真正的配置文件。
+fn resolve_settings_file(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        let nested = path.join("settings.json");
+        if nested.is_file() {
+            return nested;
+        }
+    }
+    path.to_path_buf()
+}
+
 impl Settings {
-    /// 从配置目录读取 settings.json；文件缺失或损坏时返回默认值。
-    pub fn load(config_dir: &Path) -> AppResult<Self> {
-        let path = config_dir.join("settings.json");
+    /// 从 settings.json 文件路径读取；文件缺失、是目录或内容损坏时返回默认值。
+    pub fn load(path: &Path) -> AppResult<Self> {
+        let path = resolve_settings_file(path);
         let json = match std::fs::read_to_string(&path) {
             Ok(json) => json,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::IsADirectory =>
+            {
+                return Ok(Self::default())
+            }
             Err(e) => return Err(e.into()),
         };
         Ok(serde_json::from_str(&json).unwrap_or_else(|_| Self::default()))
     }
 
-    /// 写入配置目录（自动建目录）。
-    pub fn save(&self, config_dir: &Path) -> AppResult<()> {
-        std::fs::create_dir_all(config_dir)?;
+    /// 写入 settings.json 文件（自动建父目录）。
+    pub fn save(&self, path: &Path) -> AppResult<()> {
+        let path = resolve_settings_file(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| AppError::Validation(format!("序列化设置失败: {e}")))?;
-        std::fs::write(config_dir.join("settings.json"), json)?;
+        std::fs::write(path, json)?;
         Ok(())
     }
 }
@@ -74,7 +93,7 @@ mod tests {
     #[test]
     fn load_missing_file_returns_default() {
         let tmp = tempfile::tempdir().unwrap();
-        let s = Settings::load(tmp.path()).unwrap();
+        let s = Settings::load(&tmp.path().join("settings.json")).unwrap();
         assert_eq!(s.default_model, "medium");
         assert_eq!(s.export_dir, None);
     }
@@ -82,13 +101,15 @@ mod tests {
     #[test]
     fn save_then_load_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
         let mut s = Settings::default();
         s.default_model = "base".into();
         s.export_dir = Some(PathBuf::from("/exports"));
         s.ffmpeg_path = Some(PathBuf::from("/usr/bin/ffmpeg"));
-        s.save(tmp.path()).unwrap();
+        s.save(&path).unwrap();
 
-        let loaded = Settings::load(tmp.path()).unwrap();
+        assert!(path.is_file());
+        let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.workspace_dir, s.workspace_dir);
         assert_eq!(loaded.default_model, "base");
         assert_eq!(loaded.export_dir, Some(PathBuf::from("/exports")));
@@ -99,7 +120,7 @@ mod tests {
     fn load_partial_json_fills_defaults() {
         let tmp = tempfile::tempdir().unwrap();
         write_settings(tmp.path(), r#"{"defaultModel":"small"}"#);
-        let s = Settings::load(tmp.path()).unwrap();
+        let s = Settings::load(&tmp.path().join("settings.json")).unwrap();
         assert_eq!(s.default_model, "small");
         assert_eq!(s.export_dir, None, "缺字段应回退默认值");
         assert_eq!(s.ffmpeg_path, None);
@@ -109,7 +130,26 @@ mod tests {
     fn load_corrupt_json_returns_default() {
         let tmp = tempfile::tempdir().unwrap();
         write_settings(tmp.path(), "not-json");
-        let s = Settings::load(tmp.path()).unwrap();
+        let s = Settings::load(&tmp.path().join("settings.json")).unwrap();
         assert_eq!(s.default_model, "medium", "损坏文件应回退默认值");
+    }
+
+    #[test]
+    fn load_directory_without_nested_file_returns_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let s = Settings::load(&path).unwrap();
+        assert_eq!(s.default_model, "medium", "settings.json 是目录时不应崩溃");
+    }
+
+    #[test]
+    fn load_recovers_legacy_nested_settings_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("settings.json"), r#"{"defaultModel":"small"}"#).unwrap();
+        let s = Settings::load(&path).unwrap();
+        assert_eq!(s.default_model, "small", "应兼容旧版误建的嵌套配置");
     }
 }

@@ -45,8 +45,8 @@ impl AppState {
 
     /// 生产用：从配置目录加载 settings.json，工作目录取 settings.workspace_dir。
     pub fn from_config_dir(config_dir: PathBuf) -> AppResult<Self> {
-        let settings = Settings::load(&config_dir)?;
         let settings_path = config_dir.join("settings.json");
+        let settings = Settings::load(&settings_path)?;
         let state = Self {
             projects: Mutex::new(HashMap::new()),
             base_dir: Mutex::new(settings.workspace_dir.clone()),
@@ -774,12 +774,29 @@ mod tests {
             workspace_dir: workspace.clone(),
             ..Default::default()
         };
-        settings.save(&config).unwrap();
+        settings.save(&config.join("settings.json")).unwrap();
 
         let state = AppState::from_config_dir(config.clone()).unwrap();
         assert_eq!(state.workspace(), workspace, "工作目录应取 settings");
         assert_eq!(state.settings_path, config.join("settings.json"));
         assert_eq!(state.settings.lock().unwrap().default_model, "medium");
+    }
+
+    #[test]
+    fn saving_settings_keeps_settings_json_a_regular_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let state = AppState::from_config_dir(config.clone()).unwrap();
+
+        let mut updated = state.settings.lock().unwrap().clone();
+        updated.default_model = "small".into();
+        update_settings_in(&state, updated).unwrap();
+
+        let settings_file = config.join("settings.json");
+        assert!(settings_file.is_file(), "settings.json 必须是文件而非目录");
+        let restored = AppState::from_config_dir(config.clone()).unwrap();
+        assert_eq!(restored.settings.lock().unwrap().default_model, "small");
     }
 
     #[test]
@@ -1271,6 +1288,7 @@ mod tests {
             new_workspace.join("projects").join(&dto.id).exists(),
             "项目应出现在新工作目录"
         );
+        assert!(state.settings_path.is_file(), "迁移后 settings.json 必须是文件");
         let saved = crate::domain::settings::Settings::load(&state.settings_path).unwrap();
         assert_eq!(saved.workspace_dir, new_workspace);
         assert_eq!(
