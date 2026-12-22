@@ -443,8 +443,9 @@ input[type='range'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   margin-bottom: 12px;
-  gap: 12px;
+  gap: 8px 12px;
 }
 .new-task-head-left {
   display: flex;
@@ -456,12 +457,13 @@ input[type='range'] {
 }
 .new-task-body {
   display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   align-items: stretch;
 }
 .dropzone {
-  width: 390px;
-  flex: none;
+  flex: 1 1 320px;
+  min-width: 260px;
   background: var(--surface-raise);
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
@@ -488,8 +490,9 @@ input[type='range'] {
   word-break: break-all;
 }
 .new-task-fields {
-  flex: 1;
+  flex: 1 1 480px;
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: flex-end;
   min-width: 0;
@@ -498,12 +501,20 @@ input[type='range'] {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  min-width: 0;
-  flex: 1;
+  min-width: 120px;
+  flex: 1 1 150px;
 }
 .new-task-fields label.narrow {
-  width: 150px;
+  flex: 1 1 130px;
+}
+.new-task-actions {
+  display: flex;
+  gap: 12px;
   flex: none;
+}
+.new-task-actions button {
+  flex: none;
+  white-space: nowrap;
 }
 .new-task-fields .kicker {
   margin-bottom: 0;

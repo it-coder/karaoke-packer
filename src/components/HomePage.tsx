@@ -181,12 +181,14 @@ export function HomePage({ onOpen, onError }: HomePageProps) {
                   ))}
                 </select>
               </label>
-              <button type="button" className="btn-pink" onClick={createTask} disabled={busy || !source}>
-                创建任务
-              </button>
-              <button type="button" onClick={() => setShowNew(false)} disabled={busy}>
-                取消
-              </button>
+              <div className="new-task-actions">
+                <button type="button" className="btn-pink" onClick={createTask} disabled={busy || !source}>
+                  创建任务
+                </button>
+                <button type="button" onClick={() => setShowNew(false)} disabled={busy}>
+                  取消
+                </button>
+              </div>
             </div>
           </div>
         </div>
