@@ -28,16 +28,6 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <header className="window-bar" data-testid="app-titlebar">
-        <span className="window-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="window-title">Karaoke 歌曲打包器</span>
-        <span className="window-tag">v0.7 · 本地工作台</span>
-      </header>
-
       <main className="app-main">
         {error && (
           <div

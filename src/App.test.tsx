@@ -118,7 +118,8 @@ describe('App 应用级流程', () => {
     });
     render(<App />);
 
-    expect(await screen.findByTestId('app-titlebar')).toBeTruthy();
+    expect(screen.queryByTestId('app-titlebar')).toBeNull();
+    expect(screen.queryByText('v0.7 · 本地工作台')).toBeNull();
     const status = await screen.findByTestId('app-statusbar');
     expect(status.textContent).toContain('/workspace');
     expect(status.textContent).toContain('small');
