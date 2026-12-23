@@ -161,7 +161,7 @@ describe('ReviewEditor', () => {
     expect(audio.getAttribute('src')).toBe('asset://localhost/input.wav');
   });
 
-  it('shows a lyric ruler with a playhead and highlights the active line and word', () => {
+  it('hides the list ruler/playhead and highlights the active line and word', () => {
     render(
       <ReviewEditor
         timeline={makeTimeline()}
@@ -170,16 +170,20 @@ describe('ReviewEditor', () => {
       />,
     );
 
-    expect(screen.getByTestId('lyric-ruler')).toBeTruthy();
-    const head = screen.getByTestId('lyric-playhead');
-    expect(head.style.left).toBe('0%');
+    expect(screen.queryByTestId('lyric-ruler')).toBeNull();
+    expect(screen.queryByTestId('lyric-playhead')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('lyric-ruler-tick-2000'));
+    fireEvent.click(screen.getByRole('button', { name: '播放 你好世界' }));
 
-    expect(head.style.left).toBe('20%');
+    expect(screen.getByTestId('time-display').textContent).toContain('00:01');
     expect(screen.getByTestId('lyric-line-l1').className).toContain('is-active');
-    expect(screen.getByTestId('lyric-word-l1-1').className).toContain('is-playing');
-    expect(screen.getByTestId('time-display').textContent).toContain('00:02');
+    expect(screen.getByTestId('lyric-word-l1-0').className).toContain('is-playing');
+  });
+
+  it('keeps the aligned ruler and playhead in waveform view', () => {
+    render(<ReviewEditor timeline={makeTimeline()} view="waveform" />);
+    expect(screen.getByTestId('playhead')).toBeTruthy();
+    expect(screen.getByTestId('wave-lyric-track')).toBeTruthy();
   });
 
   it('save button writes the timeline through saveTimeline', async () => {

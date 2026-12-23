@@ -128,4 +128,64 @@ describe('LyricTrack', () => {
     fireEvent.click(screen.getByTestId('line-text-l1'));
     expect(screen.queryByTestId('line-input-l1')).toBeNull();
   });
+
+  const twoLineTimeline = {
+    ...singleLineTimeline,
+    lines: [
+      ...singleLineTimeline.lines,
+      {
+        id: 'l2',
+        startMs: 4000,
+        endMs: 6000,
+        text: '再次见面',
+        words: [
+          { text: '再次', startMs: 4000, endMs: 5000, reviewed: false },
+          { text: '见面', startMs: 5000, endMs: 6000, reviewed: false },
+        ],
+      },
+    ],
+  };
+
+  it('does not render a ruler or a full-height playhead in list views', () => {
+    render(<LyricTrack timeline={twoLineTimeline} durationMs={60_000} currentMs={1500} />);
+
+    expect(screen.queryByTestId('lyric-ruler')).toBeNull();
+    expect(screen.queryByTestId('lyric-playhead')).toBeNull();
+  });
+
+  it('fills the currently playing word karaoke-style and marks played words', () => {
+    render(<LyricTrack timeline={twoLineTimeline} durationMs={60_000} currentMs={1500} />);
+
+    expect(screen.getByTestId('lyric-line-l1').className).toContain('is-active');
+    expect(screen.getByTestId('lyric-line-l2').className).not.toContain('is-active');
+    expect(screen.getByTestId('lyric-word-l1-0').className).toContain('is-playing');
+    expect((screen.getByTestId('word-fill-l1-0') as HTMLElement).style.width).toBe('50%');
+    expect(screen.getByTestId('lyric-word-l1-1').className).not.toContain('is-past');
+  });
+
+  it('keeps the previous word filled after its end and moves fill to the next word', () => {
+    const { rerender } = render(
+      <LyricTrack timeline={twoLineTimeline} durationMs={60_000} currentMs={2500} />,
+    );
+
+    expect(screen.getByTestId('lyric-word-l1-0').className).toContain('is-past');
+    expect((screen.getByTestId('word-fill-l1-0') as HTMLElement).style.width).toBe('100%');
+    expect(screen.getByTestId('lyric-word-l1-1').className).toContain('is-playing');
+    expect((screen.getByTestId('word-fill-l1-1') as HTMLElement).style.width).toBe('50%');
+
+    rerender(<LyricTrack timeline={twoLineTimeline} durationMs={60_000} currentMs={3500} />);
+    expect(screen.getByTestId('lyric-line-l1').className).toContain('is-active');
+    expect(screen.getByTestId('lyric-word-l1-1').className).toContain('is-past');
+    expect((screen.getByTestId('word-fill-l1-1') as HTMLElement).style.width).toBe('100%');
+  });
+
+  it('scrolls the active line into view', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    render(<LyricTrack timeline={twoLineTimeline} durationMs={60_000} currentMs={4500} />);
+
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(screen.getByTestId('lyric-line-l2').className).toContain('is-active');
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
 });

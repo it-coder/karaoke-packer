@@ -244,7 +244,6 @@ export function ReviewEditor({
     timeline: state.timeline,
     durationMs,
     currentMs,
-    onRulerSeek: (ms: number) => seekTo(ms),
     onOpenSegment: (lineId: string) => setEditingLineId(lineId),
     onLinePlay: (_lineId: string, startMs: number) => seekTo(startMs),
     pxPerMs: 0.08 * zoom,
