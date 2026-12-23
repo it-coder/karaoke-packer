@@ -148,6 +148,22 @@ describe('TaskDetail 任务详情', () => {
     expect(api.getTimeline).toHaveBeenCalledWith('p1');
   });
 
+  it('进入审核后以全屏审核页替代详情头部与流水线，并可返回详情', async () => {
+    api.getProject.mockResolvedValue(project('reviewing'));
+    render(<TaskDetail projectId="p1" onBack={vi.fn()} onError={vi.fn()} />);
+    await screen.findByRole('button', { name: '进入审核' });
+
+    fireEvent.click(screen.getByRole('button', { name: '进入审核' }));
+    expect(await screen.findByLabelText('歌词审核')).toBeTruthy();
+    expect(screen.queryByText('处理流水线')).toBeNull();
+    expect(screen.queryByRole('button', { name: '返回列表' })).toBeNull();
+    expect(screen.getByText('标题 · 歌手')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '返回详情' }));
+    expect(screen.getByText('处理流水线')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '返回列表' })).toBeTruthy();
+  });
+
   it('重启后从落盘元数据恢复 stems 播放路径', async () => {
     api.getProject.mockResolvedValue({
       ...project('reviewing'),

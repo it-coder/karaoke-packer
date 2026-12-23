@@ -25,6 +25,11 @@ export interface ReviewEditorProps {
   originalSrc?: string;
   vocalSrc?: string;
   instrumentalSrc?: string;
+  /** 同步歌词副栏的歌曲标签（设计稿「青藏高原 · 李娜」）。 */
+  title?: string;
+  artist?: string;
+  /** 提供时在底栏展示返回详情入口。 */
+  onBack?: () => void;
   /** 外部可指定初始视图档位（对照模式即 waveform）。 */
   view?: ReviewView;
   mode?: ReviewMode;
@@ -38,6 +43,13 @@ function clock(ms: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** 底部播放头读数，精确到 0.01 秒（设计稿「播放头 00:25.72」）。 */
+function clockPrecise(ms: number): string {
+  const total = Math.floor(ms / 10);
+  const centis = total % 100;
+  return `${clock(Math.floor(total / 100) * 10)}.${String(centis).padStart(2, '0')}`;
+}
+
 export function ReviewEditor({
   timeline,
   projectId,
@@ -46,6 +58,9 @@ export function ReviewEditor({
   originalSrc,
   vocalSrc,
   instrumentalSrc,
+  title,
+  artist,
+  onBack,
   view,
   mode,
   onSave,
@@ -334,6 +349,9 @@ export function ReviewEditor({
     );
   }
 
+  const songLabel = [title, artist].filter(Boolean).join(' · ');
+  const progressPercent = durationMs > 0 ? (currentMs / durationMs) * 100 : 0;
+
   return (
     <section className="review-editor" aria-label="歌词审核">
       {toolbar}
@@ -348,9 +366,10 @@ export function ReviewEditor({
           setAuditionEndMs(null);
         }}
       />
-      <div className="review-subbar">
+      <div className="review-subbar" data-testid="review-subbar">
         <div className="review-subbar-left">
           <span className="section-title">同步歌词</span>
+          {songLabel && <span className="tag">{songLabel}</span>}
           <span className="legend">
             <span className="word" aria-hidden="true" style={{ height: 18, padding: '1px 6px', fontSize: 11 }}>
               待校对
@@ -374,7 +393,7 @@ export function ReviewEditor({
         <div className="review-subbar-right">
           <button
             type="button"
-            className="btn-sm btn-pink"
+            className="btn btn-sm btn-pink"
             aria-label={playing ? '暂停' : '播放'}
             onClick={() => setPlaying((value) => !value)}
           >
@@ -391,38 +410,77 @@ export function ReviewEditor({
                 {instrumentalSrc && <option value="instrumental">伴奏</option>}
                 {vocalSrc && <option value="vocal">人声</option>}
               </select>
+              <span aria-hidden="true">▾</span>
             </label>
           )}
           <p className="time-display" data-testid="time-display">
             {clock(currentMs)} / {clock(durationMs)}
           </p>
-          <div className="zoom-controls">
-            <button type="button" onClick={() => setZoom((z) => Math.max(0.25, z / 1.5))}>
+          <div className="pill zoom-controls">
+            <button type="button" aria-label="缩小" onClick={() => setZoom((z) => Math.max(0.25, z / 1.5))}>
               −
             </button>
-            <span className="mono" style={{ fontSize: 11, alignSelf: 'center', color: 'var(--text-muted)' }}>
-              {Math.round(zoom * 100)}%
-            </span>
-            <button type="button" onClick={() => setZoom((z) => Math.min(8, z * 1.5))}>
+            <span className="mono">{Math.round(zoom * 100)}%</span>
+            <button type="button" aria-label="放大" onClick={() => setZoom((z) => Math.min(8, z * 1.5))}>
               +
             </button>
           </div>
         </div>
       </div>
-      {viewContent}
-      <div className="review-actions">
-        <button type="button" className="review-save" onClick={save}>
-          保存时间轴
-        </button>
-        {onPackage && (
+      <div className="review-content">
+        {viewContent}
+        <div className="review-hints kicker">
+          <span>
+            {viewState === 'simple'
+              ? '简单档：只读词块序列 · 点 ▷ 从行首播放 · 点行内文字/词块打开片段编辑弹窗'
+              : '点 ▷ 从行首播放 · 点行内文字/词块打开片段编辑弹窗'}
+          </span>
+          <span>空格播放/暂停 · offset 范围 [−durationMs, +durationMs]</span>
+        </div>
+      </div>
+      <div className="review-actions" data-testid="review-actions">
+        <div className="review-actions-left">
+          {onBack && (
+            <button type="button" className="review-back" onClick={onBack}>
+              <span aria-hidden="true">←</span> 返回详情
+            </button>
+          )}
+          <span className="mono dim" data-testid="review-progress">
+            播放头 {clockPrecise(currentMs)}
+          </span>
           <button
             type="button"
-            className="review-package"
-            onClick={() => void onPackage(state.timeline)}
+            className="review-progress-track"
+            aria-label="播放进度"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const width = rect.width || 220;
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / width));
+              seekTo(ratio * durationMs);
+            }}
           >
-            打包 .kpkg
+            <span
+              className="review-progress-fill"
+              data-testid="review-progress-fill"
+              style={{ width: `${progressPercent}%` }}
+            />
           </button>
-        )}
+          <span className="kicker">Ctrl+Z / Ctrl+Shift+Z · 栈上限 50</span>
+        </div>
+        <div className="review-actions-right">
+          <button type="button" className="btn review-save" onClick={save}>
+            保存时间轴
+          </button>
+          {onPackage && (
+            <button
+              type="button"
+              className="btn review-package"
+              onClick={() => void onPackage(state.timeline)}
+            >
+              打包 .kpkg
+            </button>
+          )}
+        </div>
       </div>
       {lineForDialog && (
         <SegmentEditor

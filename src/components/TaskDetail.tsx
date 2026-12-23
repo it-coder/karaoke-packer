@@ -165,6 +165,25 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
   const progress = STAGE_PROGRESS[stage];
   const shortId = projectId.slice(0, 8);
 
+  // 审核页按 Ardot 设计稿 03 占据整屏，隐藏任务详情头部与流水线。
+  if (reviewOpen && timeline) {
+    return (
+      <ReviewEditor
+        timeline={timeline}
+        projectId={projectId}
+        vocalPeaks={vocalPeaks}
+        instrumentalPeaks={instrumentalPeaks}
+        originalSrc={originalSrc}
+        vocalSrc={vocalSrc}
+        instrumentalSrc={instrumentalSrc}
+        title={title}
+        artist={artist}
+        onBack={() => setReviewOpen(false)}
+        onPackage={handlePackage}
+      />
+    );
+  }
+
   return (
     <section className="task-detail" data-project-id={projectId}>
       <header className="detail-header">
@@ -207,25 +226,7 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
         </div>
       </div>
 
-      {reviewOpen && packagePath && (
-        <p className="package-path">
-          已打包：<code>{packagePath}</code>
-        </p>
-      )}
-
-      {reviewOpen && timeline ? (
-        <ReviewEditor
-          timeline={timeline}
-          projectId={projectId}
-          vocalPeaks={vocalPeaks}
-          instrumentalPeaks={instrumentalPeaks}
-          originalSrc={originalSrc}
-          vocalSrc={vocalSrc}
-          instrumentalSrc={instrumentalSrc}
-          onPackage={handlePackage}
-        />
-      ) : (
-        <div className="detail-body">
+      <div className="detail-body">
           <div className="detail-main">
             <div className="panel detail-config">
               <div className="panel-head">
@@ -399,7 +400,6 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
             </div>
           </aside>
         </div>
-      )}
     </section>
   );
 }

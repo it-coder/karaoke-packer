@@ -54,7 +54,7 @@ export function ReviewToolbar({
   const [replace, setReplace] = useState('');
 
   return (
-    <section className="review-toolbar" aria-label="审核工具栏">
+    <section className="review-toolbar" data-testid="review-toolbar" aria-label="审核工具栏">
       <div className="pill-group" aria-label="模式">
         {MODES.map((item) => (
           <button
@@ -85,12 +85,14 @@ export function ReviewToolbar({
         <input
           className="find-input"
           aria-label="查找"
+          placeholder="查找…"
           value={find}
           onChange={(e) => setFind(e.target.value)}
         />
         <input
           className="replace-input"
           aria-label="替换为"
+          placeholder="替换为…"
           value={replace}
           onChange={(e) => setReplace(e.target.value)}
         />

@@ -309,7 +309,7 @@ input[type='range'] {
   padding: 3px;
 }
 .pill-group .pill {
-  height: 24px;
+  height: 26px;
   border: none;
   background: transparent;
 }
@@ -329,7 +329,7 @@ input[type='range'] {
   gap: 2px;
 }
 .seg .seg-item {
-  height: 26px;
+  height: 28px;
   padding: 0 12px;
   border-radius: 6px;
   font-size: 12px;
@@ -864,19 +864,40 @@ input[type='range'] {
 }
 
 /* ==========================================================================
-   屏 3 · 审核页同步歌词
+   屏 3 · 审核页同步歌词（Ardot 03 全屏三栏结构）
    ========================================================================== */
+.app-shell:has(.review-editor) {
+  height: 100vh;
+  overflow: hidden;
+}
+.app-shell:has(.review-editor) .app-main {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  max-width: none;
+}
+.review-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--bg);
+}
 .review-toolbar {
+  min-height: 58px;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 0;
+  padding: 0 24px;
+  background: var(--surface);
   border: none;
-  border-radius: 0;
-  background: transparent;
   border-bottom: 1px solid var(--border);
+  border-radius: 0;
   margin: 0;
   flex-wrap: wrap;
+  overflow-x: auto;
 }
 .toolbar-group {
   display: inline-flex;
@@ -906,11 +927,14 @@ input[type='range'] {
 }
 
 .review-subbar {
+  min-height: 46px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 0 10px;
+  padding: 0 24px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
@@ -918,7 +942,12 @@ input[type='range'] {
 .review-subbar-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+}
+.review-subbar-left {
+  gap: 16px;
+}
+.review-subbar-right {
+  gap: 10px;
 }
 .review-subbar .section-title {
   font-size: 16px;
@@ -947,34 +976,56 @@ input[type='range'] {
   font-size: 12px;
   color: var(--text-muted);
 }
-.zoom-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.zoom-controls button {
+.pill.zoom-controls {
   height: 28px;
+  padding: 0 4px;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+}
+.pill.zoom-controls button {
+  height: 24px;
   padding: 0 8px;
+  background: transparent;
+  border: none;
+  font-size: 13px;
+}
+.pill.zoom-controls .mono {
+  font-size: 11px;
 }
 
-.review-editor {
+.review-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 24px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  background: var(--bg);
 }
 .view-simple,
 .view-advanced,
 .view-waveform {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 12px;
-  background: var(--surface);
-}
-.view-waveform {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+.view-waveform {
+  position: relative;
+}
+.review-hints {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+  flex-wrap: wrap;
 }
 .transport {
   display: flex;
@@ -982,11 +1033,30 @@ input[type='range'] {
   gap: 10px;
 }
 .track-select {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  background: var(--surface-raise);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  height: 28px;
+  padding-right: 8px;
   color: var(--text-muted);
   font-size: 12px;
+}
+.track-select select {
+  height: 26px;
+  padding: 0 4px 0 10px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  font-size: 12px;
+  color: var(--text);
+  appearance: none;
+  cursor: pointer;
+}
+.track-select select:focus {
+  outline: none;
 }
 
 /* 歌词行与播放高亮（列表档不使用全曲标尺，定位靠行/词强高亮） */
@@ -1018,7 +1088,7 @@ input[type='range'] {
 }
 .lyric-line.is-active {
   border-color: var(--accent-pink);
-  background: #2b1c28;
+  background: var(--surface-raise);
   box-shadow: inset 3px 0 0 var(--accent-pink), 0 0 0 1px rgba(232, 48, 155, 0.18);
   opacity: 1;
 }
@@ -1244,9 +1314,55 @@ input[type='range'] {
   z-index: 5;
 }
 .review-actions {
+  height: 56px;
+  flex: none;
   display: flex;
-  gap: 8px;
   align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 24px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.review-actions-left,
+.review-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.review-actions-left {
+  gap: 12px;
+}
+.review-back {
+  height: 28px;
+  padding: 0 8px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.review-back:hover:not(:disabled) {
+  background: var(--surface-raise);
+  color: var(--text);
+}
+.review-progress-track {
+  width: 220px;
+  height: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  cursor: pointer;
+}
+.review-progress-track:hover:not(:disabled) {
+  background: var(--border-strong);
+}
+.review-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-pink);
+  border-radius: 2px;
 }
 .review-save {
   background: var(--surface-raise);

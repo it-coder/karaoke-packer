@@ -139,6 +139,7 @@ describe('App 应用级流程', () => {
       expect.any(String),
       expect.any(String),
     );
+    fireEvent.click(screen.getByRole('button', { name: '返回详情' }));
     expect(await screen.findByText(OUTPUT)).toBeTruthy();
     expect(screen.getByTestId('stage-packaged').getAttribute('data-active')).toBe('true');
   });
@@ -165,6 +166,7 @@ describe('App 应用级流程', () => {
       Promise.resolve(id === 'p2' ? { ...project('reviewing'), id: 'p2', title: '第二个' } : project('draft')),
     );
     await reachReview();
+    fireEvent.click(screen.getByRole('button', { name: '返回详情' }));
     fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
 
     fireEvent.click(await screen.findByText('第二个'));

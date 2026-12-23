@@ -186,6 +186,36 @@ describe('ReviewEditor', () => {
     expect(screen.getByTestId('wave-lyric-track')).toBeTruthy();
   });
 
+  it('按 Ardot 设计稿渲染双栏、歌曲标签、列表提示与操作底栏', () => {
+    render(
+      <ReviewEditor
+        timeline={makeTimeline()}
+        view="simple"
+        title="青藏高原"
+        artist="李娜"
+      />,
+    );
+
+    expect(screen.getByTestId('review-toolbar').className).toContain('review-toolbar');
+    expect(screen.getByTestId('review-subbar').className).toContain('review-subbar');
+    expect(screen.getByTestId('review-actions').className).toContain('review-actions');
+    expect(screen.getByText('青藏高原 · 李娜')).toBeTruthy();
+    expect(screen.getByTestId('review-progress').textContent).toContain('播放头 00:00.00');
+    expect(screen.getByText('Ctrl+Z / Ctrl+Shift+Z · 栈上限 50')).toBeTruthy();
+    expect(screen.getByText(/点 ▷ 从行首播放/)).toBeTruthy();
+    expect(screen.getByText(/空格播放\/暂停/)).toBeTruthy();
+  });
+
+  it('底栏播放头进度条可点击定位', () => {
+    render(<ReviewEditor timeline={makeTimeline()} originalSrc="asset://localhost/input.wav" />);
+
+    const bar = screen.getByTestId('review-progress-fill');
+    expect(bar).toBeTruthy();
+    fireEvent.click(bar, { clientX: 110 });
+
+    expect(screen.getByTestId('time-display').textContent).toContain('00:05');
+  });
+
   it('save button writes the timeline through saveTimeline', async () => {
     const timeline = makeTimeline();
     render(<ReviewEditor timeline={timeline} projectId="p1" />);
