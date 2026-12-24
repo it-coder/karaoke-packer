@@ -63,21 +63,9 @@ struct FakeTranscriber;
 impl Transcriber for FakeTranscriber {
     fn transcribe(&self, _wav: &Path, _model: &Path) -> AppResult<Vec<TranscriptToken>> {
         Ok(vec![
-            TranscriptToken {
-                text: "你好".into(),
-                start_ms: 100,
-                end_ms: 400,
-            },
-            TranscriptToken {
-                text: "，".into(),
-                start_ms: 400,
-                end_ms: 450,
-            },
-            TranscriptToken {
-                text: "世界".into(),
-                start_ms: 500,
-                end_ms: 900,
-            },
+            TranscriptToken::new("你好", 100, 400),
+            TranscriptToken::new("，", 400, 450),
+            TranscriptToken::new("世界", 500, 900),
         ])
     }
 }
