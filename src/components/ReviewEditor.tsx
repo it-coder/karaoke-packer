@@ -36,6 +36,8 @@ export interface ReviewEditorProps {
   onSave?: (timeline: Timeline) => void | Promise<void>;
   /** 提供时展示打包按钮，把审核后的时间轴交给 App 调 packageProject。 */
   onPackage?: (timeline: Timeline) => void | Promise<void>;
+  /** 提供时展示「参考歌词对齐」入口。 */
+  onImportReference?: () => void;
 }
 
 function clock(ms: number): string {
@@ -65,6 +67,7 @@ export function ReviewEditor({
   mode,
   onSave,
   onPackage,
+  onImportReference,
 }: ReviewEditorProps) {
   const [state, dispatch] = useReducer(reviewReducer, timeline, createReviewState);
   const [modeState, setModeState] = useState<ReviewMode>(mode ?? 'edit');
@@ -468,6 +471,11 @@ export function ReviewEditor({
           <span className="kicker">Ctrl+Z / Ctrl+Shift+Z · 栈上限 50</span>
         </div>
         <div className="review-actions-right">
+          {onImportReference && (
+            <button type="button" className="btn review-save" onClick={onImportReference}>
+              参考歌词对齐
+            </button>
+          )}
           <button type="button" className="btn review-save" onClick={save}>
             保存时间轴
           </button>

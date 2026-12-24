@@ -38,6 +38,7 @@ pub fn run() {
       commands::decode_and_split,
       commands::transcribe_project,
       commands::get_peaks,
+      commands::import_reference_lyrics,
       commands::save_timeline,
       commands::package_project
     ])

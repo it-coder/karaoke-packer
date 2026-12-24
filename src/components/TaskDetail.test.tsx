@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   transcribeProject: vi.fn(),
   getPeaks: vi.fn(),
   getTimeline: vi.fn(),
+  importReferenceLyrics: vi.fn(),
   saveTimeline: vi.fn(),
   packageProject: vi.fn(),
   deleteProject: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('../api', () => ({
   transcribeProject: api.transcribeProject,
   getPeaks: api.getPeaks,
   getTimeline: api.getTimeline,
+  importReferenceLyrics: api.importReferenceLyrics,
   saveTimeline: api.saveTimeline,
   packageProject: api.packageProject,
   deleteProject: api.deleteProject,
@@ -80,6 +82,7 @@ beforeEach(() => {
   api.transcribeProject.mockResolvedValue(makeTimeline());
   api.getPeaks.mockResolvedValue([0.1, 0.2]);
   api.getTimeline.mockResolvedValue(makeTimeline());
+  api.importReferenceLyrics.mockResolvedValue(true);
   api.saveTimeline.mockResolvedValue(undefined);
   api.packageProject.mockResolvedValue('/tmp/p1.kpkg');
   api.deleteProject.mockResolvedValue(undefined);
@@ -146,6 +149,25 @@ describe('TaskDetail 任务详情', () => {
 
     expect(await screen.findByLabelText('歌词审核')).toBeTruthy();
     expect(api.getTimeline).toHaveBeenCalledWith('p1');
+  });
+
+  it('审核页可导入参考歌词并刷新对齐后的时间轴', async () => {
+    api.getProject.mockResolvedValue(project('reviewing'));
+    render(<TaskDetail projectId="p1" onBack={vi.fn()} onError={vi.fn()} />);
+    await screen.findByRole('button', { name: '进入审核' });
+    fireEvent.click(screen.getByRole('button', { name: '进入审核' }));
+    await screen.findByLabelText('歌词审核');
+
+    fireEvent.click(screen.getByRole('button', { name: '参考歌词对齐' }));
+    fireEvent.change(screen.getByLabelText('参考歌词'), {
+      target: { value: '从靠近走到结局 告别的话不想听' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '导入并对齐' }));
+
+    await waitFor(() =>
+      expect(api.importReferenceLyrics).toHaveBeenCalledWith('p1', '从靠近走到结局 告别的话不想听'),
+    );
+    expect(api.getTimeline).toHaveBeenCalledTimes(2);
   });
 
   it('进入审核后以全屏审核页替代详情头部与流水线，并可返回详情', async () => {

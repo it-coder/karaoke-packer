@@ -479,6 +479,7 @@ fn transcribe_blocking(
     let model_path = resolve_model(&config, &cache_dir)?;
     let tokens = WhisperTranscriber.transcribe(&wav, &model_path)?;
     let timeline = tokens_to_timeline(tokens, duration_ms);
+    let timeline = crate::pipeline::lyrics_reference::apply_reference_if_present(timeline, &work_dir)?;
     let json = serde_json::to_string_pretty(&timeline)
         .map_err(|e| AppError::Transcribe(format!("序列化时间轴失败: {e}")))?;
     std::fs::write(work_dir.join("timeline.json"), json)?;
@@ -720,6 +721,35 @@ pub async fn transcribe_project(
     Ok(timeline)
 }
 
+/// 导入/更新参考歌词，并立即对已有时间轴重跑对齐；返回是否成功应用对齐。
+#[tauri::command]
+pub fn import_reference_lyrics(
+    project_id: String,
+    text: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    use crate::pipeline::lyrics_reference::align_to_reference;
+
+    let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
+    let work_dir = project.work_dir();
+    std::fs::write(work_dir.join("reference-lyrics.txt"), text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let timeline_path = work_dir.join("timeline.json");
+    if !timeline_path.is_file() {
+        return Ok(false);
+    }
+    let raw = std::fs::read_to_string(&timeline_path).map_err(|e| e.to_string())?;
+    let timeline: Timeline = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    match align_to_reference(&timeline, &text) {
+        Some(aligned) => {
+            let json = serde_json::to_string_pretty(&aligned).map_err(|e| e.to_string())?;
+            std::fs::write(&timeline_path, json).map_err(|e| e.to_string())?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
 /// 审核完成后保存时间轴，覆盖 work/timeline.json。
 #[tauri::command]
 pub fn save_timeline(
@@ -819,6 +849,47 @@ mod tests {
         let p = projects.get(&dto.id).unwrap();
         assert!(p.root.join("stems").is_dir());
         assert!(p.root.join("work").is_dir());
+    }
+
+    #[test]
+    fn reference_lyrics_file_corrects_timeline_when_present() {
+        use crate::domain::timeline::{LyricLine, LyricWord};
+        use crate::pipeline::lyrics_reference::apply_reference_if_present;
+
+        let (state, tmp) = test_state();
+        let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
+        let work_dir = tmp.path().join("projects").join(&project.id).join("work");
+        std::fs::write(
+            work_dir.join("reference-lyrics.txt"),
+            "从靠近走到结局告别的话不想听\n",
+        )
+        .unwrap();
+
+        let tl = Timeline {
+            version: 1,
+            language: "zh".into(),
+            duration_ms: 10_000,
+            offset_ms: 0,
+            lines: vec![LyricLine {
+                id: "l1".into(),
+                start_ms: 1_000,
+                end_ms: 3_000,
+                text: "從靠近走到結局告別的話不消停".into(),
+                words: "從靠近走到結局告別的話不消停"
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| LyricWord {
+                        text: c.to_string(),
+                        start_ms: 1_000 + i as u64 * 100,
+                        end_ms: 1_000 + (i as u64 + 1) * 100,
+                        reviewed: false,
+                    })
+                    .collect(),
+            }],
+        };
+
+        let aligned = apply_reference_if_present(tl, &work_dir).unwrap();
+        assert_eq!(aligned.lines[0].text, "从靠近走到结局告别的话不想听");
     }
 
     #[test]

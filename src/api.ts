@@ -64,6 +64,11 @@ export function getPeaks(projectId: string, stem: 'vocals' | 'instrumental'): Pr
   return invoke<number[]>('get_peaks', { projectId, stem });
 }
 
+/** 导入参考歌词并按参考文本对齐时间轴；返回是否成功应用。 */
+export function importReferenceLyrics(projectId: string, text: string): Promise<boolean> {
+  return invoke<boolean>('import_reference_lyrics', { projectId, text });
+}
+
 export function saveTimeline(projectId: string, timeline: Timeline): Promise<void> {
   return invoke<void>('save_timeline', { projectId, timeline });
 }

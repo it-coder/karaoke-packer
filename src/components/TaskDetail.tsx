@@ -5,6 +5,7 @@ import {
   getPeaks,
   getProject,
   getTimeline,
+  importReferenceLyrics,
   packageProject,
   transcribeProject,
   updateProjectConfig,
@@ -42,6 +43,9 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
   const [instrumentalSrc, setInstrumentalSrc] = useState<string | undefined>(undefined);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [packagePath, setPackagePath] = useState<string | null>(null);
+  const [refDialogOpen, setRefDialogOpen] = useState(false);
+  const [refText, setRefText] = useState('');
+  const [refMessage, setRefMessage] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -161,6 +165,25 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
     }
   }
 
+  async function handleImportReference() {
+    setBusy(true);
+    setRefMessage('');
+    try {
+      const applied = await importReferenceLyrics(projectId, refText);
+      if (applied) {
+        setTimeline(await getTimeline(projectId));
+        setRefDialogOpen(false);
+        setRefText('');
+      } else {
+        setRefMessage('参考歌词与音频匹配度不足，未覆盖现有时间轴。');
+      }
+    } catch (e) {
+      onError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const editable = stage === 'draft';
   const progress = STAGE_PROGRESS[stage];
   const shortId = projectId.slice(0, 8);
@@ -168,19 +191,63 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
   // 审核页按 Ardot 设计稿 03 占据整屏，隐藏任务详情头部与流水线。
   if (reviewOpen && timeline) {
     return (
-      <ReviewEditor
-        timeline={timeline}
-        projectId={projectId}
-        vocalPeaks={vocalPeaks}
-        instrumentalPeaks={instrumentalPeaks}
-        originalSrc={originalSrc}
-        vocalSrc={vocalSrc}
-        instrumentalSrc={instrumentalSrc}
-        title={title}
-        artist={artist}
-        onBack={() => setReviewOpen(false)}
-        onPackage={handlePackage}
-      />
+      <>
+        <ReviewEditor
+          timeline={timeline}
+          projectId={projectId}
+          vocalPeaks={vocalPeaks}
+          instrumentalPeaks={instrumentalPeaks}
+          originalSrc={originalSrc}
+          vocalSrc={vocalSrc}
+          instrumentalSrc={instrumentalSrc}
+          title={title}
+          artist={artist}
+          onBack={() => setReviewOpen(false)}
+          onPackage={handlePackage}
+          onImportReference={() => {
+            setRefMessage('');
+            setRefDialogOpen(true);
+          }}
+        />
+        {refDialogOpen && (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="导入参考歌词">
+            <div className="modal reference-dialog">
+              <div className="seg-header">
+                <h2>参考歌词对齐</h2>
+                <button type="button" className="btn-sm" onClick={() => setRefDialogOpen(false)}>
+                  关闭
+                </button>
+              </div>
+              <div className="reference-dialog-body">
+                <p className="muted">
+                  粘贴歌词原文（每行一句），系统按参考文本纠正错字并保留原时间轴；匹配度不足时不会覆盖。
+                </p>
+                <textarea
+                  aria-label="参考歌词"
+                  value={refText}
+                  onChange={(e) => setRefText(e.target.value)}
+                  placeholder="从靠近走到结局 告别的话不想听&#10;心之所想最终会成为过去"
+                  rows={12}
+                />
+                {refMessage && <p className="reference-dialog-msg" role="alert">{refMessage}</p>}
+                <div className="reference-dialog-actions">
+                  <button type="button" className="btn-sm" onClick={() => setRefDialogOpen(false)}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-sm btn-pink"
+                    disabled={busy || !refText.trim()}
+                    onClick={() => void handleImportReference()}
+                  >
+                    导入并对齐
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 

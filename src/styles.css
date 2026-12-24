@@ -1694,3 +1694,36 @@ input[type='range'] {
   gap: 8px;
   margin-top: 12px;
 }
+
+/* 参考歌词对齐弹窗 */
+.reference-dialog {
+  width: 640px;
+  max-width: 96vw;
+  padding-bottom: 4px;
+}
+.reference-dialog-body {
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reference-dialog-body p {
+  margin: 0;
+  font-size: 12px;
+}
+.reference-dialog-body textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 180px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.reference-dialog-msg {
+  color: var(--accent-orange);
+}
+.reference-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

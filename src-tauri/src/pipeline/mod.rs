@@ -1,7 +1,9 @@
 pub mod decode;
 pub mod encode;
 pub mod lyrics;
+pub mod lyrics_reference;
 pub mod package;
 pub mod peaks;
 pub mod split;
 pub mod transcribe;
+pub mod zh_map;
