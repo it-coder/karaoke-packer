@@ -449,9 +449,13 @@ fn decode_split_blocking(
     splitter.split(&input_wav, &stems_dir)
 }
 
-/// 转写输入 WAV：按设计对分离后的人声 `stems/vocals.wav` 做识别（而非混音 `work/input.wav`）。
+/// 转写输入 WAV：使用原始混音 `work/input.wav`（与 karaoke-gen 一致）。
+///
+/// Whisper 训练于带伴奏的真实混音；demucs 分离后的 `stems/vocals.wav` 带有
+/// 谐波/瞬态伪影，实测同模型字错误率从 ~13% 升至 ~60%。分离产物仅用于
+/// 伴奏播放、波形与能量谷重分配。
 fn transcribe_wav_path(project: &Project) -> PathBuf {
-    project.stems_dir().join("vocals.wav")
+    project.work_dir().join("input.wav")
 }
 
 /// 从标准化 WAV 读取时长（毫秒），用于时间轴初稿的 durationMs。
@@ -818,15 +822,17 @@ mod tests {
     }
 
     #[test]
-    fn transcribe_reads_vocals_stem_not_mix() {
+    fn transcribe_reads_original_mix_not_vocals_stem() {
         let (state, _tmp) = test_state();
         let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
         let stored = lookup_project(&state, &project.id).unwrap();
 
         let path = transcribe_wav_path(&stored);
 
-        assert_eq!(path, stored.stems_dir().join("vocals.wav"));
-        assert_ne!(path, stored.work_dir().join("input.wav"));
+        // Whisper 训练分布为带伴奏原曲；分离人声会把同模型字错误率从 ~13% 拉高到 ~60%。
+        // 与 karaoke-gen 一致：分离只用于伴奏/波形，转写走原始混音。
+        assert_eq!(path, stored.work_dir().join("input.wav"));
+        assert_ne!(path, stored.stems_dir().join("vocals.wav"));
     }
 
     #[test]

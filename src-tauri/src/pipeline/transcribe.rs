@@ -265,9 +265,8 @@ const SILENCE_LEADBACK_MS: u64 = 300;
 
 /// 计算前导静音的裁切起点（采样帧数）；返回 0 表示不裁切。
 ///
-/// demucs 分离出的人声轨在前奏可能仅有极低幅度的伴奏残留，
-/// 整段送入 Whisper 会触发 `(音樂)` / `(Music)` 类幻觉歌词。
-/// 相对全曲响度做门限，保证均匀低响度录音不会被误裁。
+/// 前奏的长静音或极低幅度残留会让 Whisper 触发 `(音樂)` / `(Music)` 类幻觉歌词。
+/// 相对全曲响度做门限，保证带伴奏原曲与均匀低响度录音不会被误裁。
 pub fn leading_silence_samples(pcm: &[f32], sample_rate: u32) -> usize {
     if sample_rate == 0 || pcm.is_empty() {
         return 0;
@@ -518,15 +517,14 @@ impl Transcriber for WhisperTranscriber {
             whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some("zh"));
         // whisper.cpp 的 token-level timestamps 即 Python 侧的 word_timestamps。
+        // 解码参数对齐 karaoke-gen 本地 whisper_timestamped 默认（efficient）：
+        // temperature=0.0 确定性贪心，不启用 split_on_word / max_len / initial_prompt，
+        // 避免强制切词与提示词偏置拉高字错误率。
         params.set_token_timestamps(true);
-        params.set_split_on_word(true);
-        params.set_max_len(32);
-        params.set_temperature(0.2);
+        params.set_temperature(0.0);
         params.set_entropy_thold(2.4);
         params.set_logprob_thold(-1.0);
         params.set_no_speech_thold(NO_SPEECH_THRESHOLD);
-        // 提示输出带标点的简体中文歌词，与 karaoke-gen 促标点策略一致。
-        params.set_initial_prompt("以下是简体中文流行歌曲歌词，请按句输出并保留逗号和句号。");
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
