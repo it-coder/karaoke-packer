@@ -141,6 +141,7 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
 
   async function handlePackage(current: Timeline) {
     setBusy(true);
+    setPackagePath(null);
     try {
       const path = await packageProject(projectId, current, title || '未命名', artist || '未知歌手');
       setPackagePath(path);
@@ -204,6 +205,7 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
           artist={artist}
           onBack={() => setReviewOpen(false)}
           onPackage={handlePackage}
+          packagePath={packagePath}
           onImportReference={() => {
             setRefMessage('');
             setRefDialogOpen(true);

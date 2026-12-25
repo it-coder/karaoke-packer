@@ -36,6 +36,8 @@ export interface ReviewEditorProps {
   onSave?: (timeline: Timeline) => void | Promise<void>;
   /** 提供时展示打包按钮，把审核后的时间轴交给 App 调 packageProject。 */
   onPackage?: (timeline: Timeline) => void | Promise<void>;
+  /** 最近一次打包产物路径，提供时在底栏展示「已打包」成功提示。 */
+  packagePath?: string | null;
   /** 提供时展示「参考歌词对齐」入口。 */
   onImportReference?: () => void;
 }
@@ -67,6 +69,7 @@ export function ReviewEditor({
   mode,
   onSave,
   onPackage,
+  packagePath,
   onImportReference,
 }: ReviewEditorProps) {
   const [state, dispatch] = useReducer(reviewReducer, timeline, createReviewState);
@@ -479,6 +482,11 @@ export function ReviewEditor({
           <button type="button" className="btn review-save" onClick={save}>
             保存时间轴
           </button>
+          {packagePath && (
+            <span className="review-package-done" role="status" title={packagePath}>
+              ✓ 已打包 · {packagePath.split(/[\\/]/).pop()}
+            </span>
+          )}
           {onPackage && (
             <button
               type="button"

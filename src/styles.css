@@ -1377,6 +1377,21 @@ input[type='range'] {
   background: #f043aa;
   border-color: #f043aa;
 }
+.review-package-done {
+  display: inline-flex;
+  align-items: center;
+  max-width: 280px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background: var(--word-reviewed-bg);
+  border: 1px solid var(--word-reviewed-bd);
+  color: var(--word-reviewed-text);
+  font-size: 12px;
+}
 
 /* ==========================================================================
    屏 4 · 片段编辑弹窗 + 通用模态

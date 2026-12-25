@@ -139,6 +139,9 @@ describe('App 应用级流程', () => {
       expect.any(String),
       expect.any(String),
     );
+    // 审核页内直接展示打包成功提示，无需返回详情
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain('已打包');
     fireEvent.click(screen.getByRole('button', { name: '返回详情' }));
     expect(await screen.findByText(OUTPUT)).toBeTruthy();
     expect(screen.getByTestId('stage-packaged').getAttribute('data-active')).toBe('true');
@@ -183,5 +186,6 @@ describe('App 应用级流程', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('伴奏文件缺失');
+    expect(screen.queryByRole('status')?.textContent ?? '').not.toContain('已打包');
   });
 });
