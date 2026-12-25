@@ -128,6 +128,19 @@ describe('TaskDetail 任务详情', () => {
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
   });
 
+  it('中断在 transcribing 的任务显示继续解析，点击后断点续跑', async () => {
+    api.getProject.mockResolvedValue(project('transcribing'));
+    render(<TaskDetail projectId="p1" onBack={vi.fn()} onError={vi.fn()} />);
+    const resume = await screen.findByRole('button', { name: '继续解析' });
+    expect(screen.getByText('可断点续跑')).toBeTruthy();
+
+    fireEvent.click(resume);
+
+    expect(await screen.findByRole('button', { name: '进入审核' })).toBeTruthy();
+    expect(api.decodeAndSplit).toHaveBeenCalledWith('p1');
+    expect(api.transcribeProject).toHaveBeenCalledWith('p1', 'medium');
+  });
+
   it('reviewing：右侧流程操作三卡展示且进入审核为当前主操作', async () => {
     api.getProject.mockResolvedValue(project('reviewing'));
     render(<TaskDetail projectId="p1" onBack={vi.fn()} onError={vi.fn()} />);

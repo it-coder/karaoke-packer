@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::job::Stage;
+use crate::domain::naming::unique_dir_name;
 use crate::error::{AppError, AppResult};
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -42,7 +43,8 @@ impl Project {
         Self::create_with_config(base_dir, source, "", "", "medium")
     }
 
-    /// 创建一个新项目目录：`base_dir/projects/<id>/{stems,work}` + project.json。
+    /// 创建一个新项目目录：`base_dir/projects/<歌名> - <歌手>/{stems,work}` + project.json。
+    /// 目录名由歌名与歌手生成（重名追加序号），id 仅作为稳定标识存于 project.json；
     /// source 仅记录路径，不复制文件。
     pub fn create_with_config(
         base_dir: &Path,
@@ -57,7 +59,9 @@ impl Project {
             .as_millis();
         let seq = ID_COUNTER.fetch_add(1, Ordering::SeqCst);
         let id = format!("{ts:x}-{:x}", seq);
-        let root = base_dir.join("projects").join(&id);
+        let projects_root = base_dir.join("projects");
+        let dir_name = unique_dir_name(&projects_root, title, artist, None);
+        let root = projects_root.join(dir_name);
         std::fs::create_dir_all(root.join("stems"))?;
         std::fs::create_dir_all(root.join("work"))?;
         let project = Project {
@@ -75,7 +79,7 @@ impl Project {
         Ok(project)
     }
 
-    fn meta(&self) -> ProjectMeta {
+    pub fn meta(&self) -> ProjectMeta {
         ProjectMeta {
             id: self.id.clone(),
             source: self.source.clone(),
@@ -122,8 +126,9 @@ impl Project {
         })
     }
 
-    /// 扫描 base_dir/projects/*，返回按创建时间倒序的项目元数据；跳过损坏条目。
-    pub fn list(base_dir: &Path) -> AppResult<Vec<ProjectMeta>> {
+    /// 扫描 base_dir/projects/*，返回按创建时间倒序的项目（含真实目录路径）；跳过损坏条目。
+    /// 目录名与 project.json 中的 id 解耦，既支持新命名也兼容旧 `<id>` 目录。
+    pub fn list(base_dir: &Path) -> AppResult<Vec<Project>> {
         let root = base_dir.join("projects");
         let mut items = Vec::new();
         let entries = match std::fs::read_dir(&root) {
@@ -137,7 +142,7 @@ impl Project {
                 continue;
             }
             match Project::load(&entry.path()) {
-                Ok(project) => items.push(project.meta()),
+                Ok(project) => items.push(project),
                 Err(_) => continue, // 跳过损坏/无元数据的目录
             }
         }
@@ -200,6 +205,20 @@ mod tests {
         assert_eq!(meta.model, "base");
         assert_eq!(meta.stage, Stage::Draft);
         assert!(meta.created_at_ms > 0);
+        assert_eq!(project.root.file_name().unwrap(), "标题 - 歌手");
+    }
+
+    #[test]
+    fn create_with_same_song_and_artist_uses_unique_dir_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = PathBuf::from("/songs/demo.mp3");
+        let first = Project::create_with_config(tmp.path(), &source, "退出", "夏婉安", "medium").unwrap();
+        let second = Project::create_with_config(tmp.path(), &source, "退出", "夏婉安", "medium").unwrap();
+
+        assert_ne!(first.id, second.id);
+        assert_eq!(first.root.file_name().unwrap(), "退出 - 夏婉安");
+        assert_eq!(second.root.file_name().unwrap(), "退出 - 夏婉安 (2)");
+        assert_eq!(Project::list(tmp.path()).unwrap().len(), 2);
     }
 
     #[test]

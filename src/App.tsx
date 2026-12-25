@@ -16,6 +16,7 @@ function humanError(error: unknown): string {
 export default function App() {
   const [page, setPage] = useState<Page>({ kind: 'home' });
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<SettingsDto | null>(null);
 
   const handleError = useCallback((e: unknown) => {
@@ -39,15 +40,29 @@ export default function App() {
             {error}
           </div>
         )}
+        {notice && (
+          <div
+            role="status"
+            className="notice-banner"
+            onClick={() => setNotice(null)}
+            title="点击关闭提示"
+          >
+            {notice}
+          </div>
+        )}
         {page.kind === 'home' ? (
           <HomePage
             onOpen={(projectId) => setPage({ kind: 'detail', projectId })}
             onError={handleError}
+            onNotice={setNotice}
           />
         ) : (
           <TaskDetail
             projectId={page.projectId}
-            onBack={() => setPage({ kind: 'home' })}
+            onBack={() => {
+              setNotice(null);
+              setPage({ kind: 'home' });
+            }}
             onError={handleError}
           />
         )}

@@ -9,6 +9,8 @@ import { SettingsDialog } from './SettingsDialog';
 export interface HomePageProps {
   onOpen: (projectId: string) => void;
   onError: (error: unknown) => void;
+  /** 顶部提示条（如复用已有任务时提示）。 */
+  onNotice?: (message: string) => void;
 }
 
 type Filter = 'all' | 'todo' | 'processing' | 'review' | 'packaged';
@@ -40,7 +42,7 @@ function formatTime(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function HomePage({ onOpen, onError }: HomePageProps) {
+export function HomePage({ onOpen, onError, onNotice }: HomePageProps) {
   const [projects, setProjects] = useState<ProjectSummaryDto[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
   const [showNew, setShowNew] = useState(false);
@@ -92,11 +94,23 @@ export function HomePage({ onOpen, onError }: HomePageProps) {
     if (!source) return;
     setBusy(true);
     try {
-      await createProjectConfigured(source, title, artist, model);
+      const created = await createProjectConfigured(source, title, artist, model);
       setShowNew(false);
       setSource(null);
       setTitle('');
       setArtist('');
+      if (created.reused) {
+        // 同名同歌手且同音源：复用已有任务及其已完成流程，直接进入详情。
+        const label = `${created.title || '未命名'} - ${created.artist || '未知歌手'}`;
+        const processing = created.stage === 'separating' || created.stage === 'transcribing';
+        onNotice?.(
+          processing
+            ? `已复用同名同歌手任务「${label}」，该任务正在解析中`
+            : `已复用同名同歌手任务「${label}」（当前阶段：${STAGE_TEXT[created.stage]}）`,
+        );
+        onOpen(created.id);
+        return;
+      }
       await refresh();
     } catch (e) {
       onError(e);

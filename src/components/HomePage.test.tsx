@@ -112,6 +112,75 @@ describe('HomePage 任务列表', () => {
     expect(await screen.findByText('歌三')).toBeTruthy();
   });
 
+  it('同名同歌手复用已有任务：提示并直接打开该任务', async () => {
+    api.createProjectConfigured.mockResolvedValue({
+      id: 'p2',
+      stage: 'reviewing',
+      source: '/songs/b.mp3',
+      title: '歌二',
+      artist: '乙',
+      model: 'medium',
+      createdAt: 1_000,
+      durationMs: 10_000,
+      packagePath: null,
+      vocalPath: null,
+      instrumentalPath: null,
+      originalPath: '/songs/b.mp3',
+      reused: true,
+    });
+    const onOpen = vi.fn();
+    const onNotice = vi.fn();
+    render(<HomePage onOpen={onOpen} onError={vi.fn()} onNotice={onNotice} />);
+    await screen.findByText('歌一');
+
+    fireEvent.click(screen.getByRole('button', { name: '新增解析任务' }));
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '歌二' } });
+    fireEvent.change(screen.getByLabelText('歌手'), { target: { value: '乙' } });
+    fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
+    await screen.findByText('/songs/c.mp3');
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('p2'));
+    expect(onNotice).toHaveBeenCalledWith(
+      expect.stringContaining('已复用同名同歌手任务「歌二 - 乙」'),
+    );
+    expect(api.listProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('解析中的任务被复用时提示正在解析中', async () => {
+    api.createProjectConfigured.mockResolvedValue({
+      id: 'p2',
+      stage: 'transcribing',
+      source: '/songs/b.mp3',
+      title: '歌二',
+      artist: '乙',
+      model: 'medium',
+      createdAt: 1_000,
+      durationMs: 10_000,
+      packagePath: null,
+      vocalPath: null,
+      instrumentalPath: null,
+      originalPath: '/songs/b.mp3',
+      reused: true,
+    });
+    const onNotice = vi.fn();
+    render(<HomePage onOpen={vi.fn()} onError={vi.fn()} onNotice={onNotice} />);
+    await screen.findByText('歌一');
+
+    fireEvent.click(screen.getByRole('button', { name: '新增解析任务' }));
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '歌二' } });
+    fireEvent.change(screen.getByLabelText('歌手'), { target: { value: '乙' } });
+    fireEvent.click(screen.getByRole('button', { name: '选择音频文件' }));
+    await screen.findByText('/songs/c.mp3');
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() =>
+      expect(onNotice).toHaveBeenCalledWith(
+        expect.stringContaining('正在解析中'),
+      ),
+    );
+  });
+
   it('新增任务的模型预填来自全局设置', async () => {
     api.getSettings.mockResolvedValue({
       workspaceDir: '/workspace',

@@ -405,6 +405,18 @@ input[type='range'] {
   font-size: 13px;
 }
 
+.notice-banner {
+  margin: 12px 0 0;
+  background: var(--word-reviewed-bg);
+  border: 1px solid var(--word-reviewed-bd);
+  color: var(--word-reviewed-text);
+  border-radius: var(--radius-md);
+  padding: 9px 14px;
+  word-break: break-word;
+  cursor: pointer;
+  font-size: 13px;
+}
+
 /* ==========================================================================
    屏 1 · 首页任务列表
    ========================================================================== */

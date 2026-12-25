@@ -1,10 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
 
 use crate::domain::job::Stage;
+use crate::domain::naming::{
+    latest_package_in_dir, latest_package_matching, package_file_name, song_label, unique_dir_name,
+};
 use crate::domain::project::Project;
 use crate::domain::settings::Settings;
 use crate::domain::timeline::Timeline;
@@ -14,6 +17,7 @@ use crate::pipeline::encode::encode_m4a_with;
 use crate::pipeline::lyrics::tokens_to_timeline;
 use crate::pipeline::package::{write_package, PackageInput};
 use crate::pipeline::peaks::compute_peaks;
+use crate::pipeline::reuse;
 use crate::pipeline::split::{DemucsSplitter, SplitResultDto, Splitter};
 use crate::pipeline::transcribe::{resolve_model, ModelConfig, Transcriber, WhisperTranscriber};
 use crate::validation::validate;
@@ -23,6 +27,8 @@ pub struct AppState {
     pub base_dir: Mutex<PathBuf>,
     pub settings: Mutex<Settings>,
     pub settings_path: PathBuf,
+    /// 正在执行解析（decode/split/transcribe）的任务 id，防止同一任务并行跑两套。
+    pub running: Mutex<HashSet<String>>,
 }
 
 impl AppState {
@@ -38,6 +44,7 @@ impl AppState {
             base_dir: Mutex::new(base_dir),
             settings: Mutex::new(settings),
             settings_path,
+            running: Mutex::new(HashSet::new()),
         };
         load_projects_in(&state)?;
         Ok(state)
@@ -52,6 +59,7 @@ impl AppState {
             base_dir: Mutex::new(settings.workspace_dir.clone()),
             settings: Mutex::new(settings),
             settings_path,
+            running: Mutex::new(HashSet::new()),
         };
         load_projects_in(&state)?;
         Ok(state)
@@ -80,6 +88,8 @@ pub struct ProjectDto {
     pub instrumental_path: Option<String>,
     /// 原曲音轨：优先解码后的 work/input.wav，否则原始音频文件。
     pub original_path: Option<String>,
+    /// 创建请求是否复用了已存在的同名同歌手任务（仅在 create 系列返回时可能为 true）。
+    pub reused: bool,
 }
 
 /// 首页任务列表用的精简 DTO。
@@ -108,6 +118,7 @@ fn to_dto(project: &Project) -> ProjectDto {
         vocal_path: existing_stem(project, "vocals.wav"),
         instrumental_path: existing_stem(project, "instrumental.wav"),
         original_path: original_audio_path(project),
+        reused: false,
     }
 }
 
@@ -179,25 +190,16 @@ pub struct SettingsChangeDto {
     pub affected: usize,
 }
 
-/// 项目 work 目录下的 .kpkg 路径（若已打包）。
+/// 项目 work 目录下最近一次的 .kpkg 路径（若已打包；该目录仅属于当前项目）。
 fn package_path_for(project: &Project) -> Option<String> {
-    let work = project.work_dir();
-    let prefix = format!("{}.kpkg", project.id);
-    std::fs::read_dir(&work)
-        .ok()?
-        .filter_map(|entry| entry.ok())
-        .find(|entry| entry.file_name().to_string_lossy() == prefix)
-        .map(|entry| entry.path().to_string_lossy().into_owned())
+    let name = latest_package_in_dir(&project.work_dir())?;
+    Some(project.work_dir().join(name).to_string_lossy().into_owned())
 }
 
-/// 自定义导出目录下的 .kpkg 路径（若已打包）。
+/// 自定义导出目录下匹配当前「歌名 - 歌手 - 时间戳」或旧 `<id>.kpkg` 的最新包（若已打包）。
 fn package_path_in_export_dir(project: &Project, export_dir: &Path) -> Option<String> {
-    let path = export_dir.join(format!("{}.kpkg", project.id));
-    if path.exists() {
-        Some(path.to_string_lossy().into_owned())
-    } else {
-        None
-    }
+    let name = latest_package_matching(export_dir, &project.id, &project.title, &project.artist)?;
+    Some(export_dir.join(name).to_string_lossy().into_owned())
 }
 
 /// 核心逻辑（可单测）：创建项目并登记到状态表（默认配置）。
@@ -206,6 +208,9 @@ pub fn create_project_in(state: &AppState, source: &Path) -> AppResult<ProjectDt
 }
 
 /// 核心逻辑（可单测）：带配置创建项目并登记到状态表。
+///
+/// 若已存在「同名同歌手 + 同一音源」的任务，不新建目录，直接复用该任务
+/// （`reused = true`），已完成的 decode / 分离 / 转录 / 审核 / 打包产物原样保留。
 pub fn create_project_with_config_in(
     state: &AppState,
     source: &Path,
@@ -213,6 +218,21 @@ pub fn create_project_with_config_in(
     artist: &str,
     model: &str,
 ) -> AppResult<ProjectDto> {
+    let label = song_label(title, artist);
+    let existing = {
+        let projects = state.projects.lock().unwrap();
+        projects
+            .values()
+            .find(|p| {
+                song_label(&p.title, &p.artist) == label && reuse::same_source(&p.source, source)
+            })
+            .cloned()
+    };
+    if let Some(project) = existing {
+        let mut dto = to_dto(&project);
+        dto.reused = true;
+        return Ok(dto);
+    }
     let project = Project::create_with_config(&state.workspace(), source, title, artist, model)?;
     let dto = to_dto(&project);
     state.projects.lock().unwrap().insert(project.id.clone(), project);
@@ -222,15 +242,12 @@ pub fn create_project_with_config_in(
 /// 核心逻辑（可单测）：启动时从磁盘扫描落盘项目，重建内存状态表。
 pub fn load_projects_in(state: &AppState) -> AppResult<usize> {
     let workspace = state.workspace();
-    let metas = Project::list(&workspace)?;
+    let loaded = Project::list(&workspace)?;
     let mut projects = state.projects.lock().unwrap();
     projects.clear();
-    let count = metas.len();
-    for meta in metas {
-        let root = workspace.join("projects").join(&meta.id);
-        if let Ok(project) = Project::load(&root) {
-            projects.insert(project.id.clone(), project);
-        }
+    let count = loaded.len();
+    for project in loaded {
+        projects.insert(project.id.clone(), project);
     }
     Ok(count)
 }
@@ -361,12 +378,7 @@ pub fn confirm_migration_in(state: &AppState, new: Settings) -> AppResult<()> {
         return Err(err);
     }
     *state.base_dir.lock().unwrap() = new_workspace.clone();
-    {
-        let mut projects = state.projects.lock().unwrap();
-        for project in projects.values_mut() {
-            project.root = new_projects.join(project.id.clone());
-        }
-    }
+    // 以磁盘真实目录重建内存表（目录名不再等于 id，迁移保持原目录名）。
     load_projects_in(state)?;
     Ok(())
 }
@@ -375,11 +387,12 @@ pub fn confirm_migration_in(state: &AppState, new: Settings) -> AppResult<()> {
 pub fn list_projects_in(state: &AppState) -> AppResult<Vec<ProjectSummaryDto>> {
     Ok(Project::list(&state.workspace())?
         .iter()
-        .map(to_summary)
+        .map(|project| to_summary(&project.meta()))
         .collect())
 }
 
-/// 核心逻辑（可单测）：更新项目配置（标题/歌手/模型）并写盘。
+/// 核心逻辑（可单测）：更新项目配置（标题/歌手/模型）并写盘；
+/// 歌名或歌手变化时同步把任务目录重命名为新的「歌名 - 歌手」（冲突追加序号）。
 pub fn update_project_config_in(
     state: &AppState,
     project_id: &str,
@@ -387,17 +400,36 @@ pub fn update_project_config_in(
     artist: &str,
     model: &str,
 ) -> AppResult<ProjectDto> {
-    let project = {
-        let mut projects = state.projects.lock().unwrap();
-        let project = projects
-            .get_mut(project_id)
-            .ok_or_else(|| AppError::InvalidProject(format!("未知项目: {project_id}")))?;
-        project.title = title.to_string();
-        project.artist = artist.to_string();
-        project.model = model.to_string();
-        project.write_meta()?;
-        project.clone()
-    };
+    let mut project = lookup_project(state, project_id)?;
+    let old_root = project.root.clone();
+    let projects_root = state.workspace().join("projects");
+    let old_dir_name = old_root.file_name().and_then(|s| s.to_str());
+    let new_root = projects_root.join(unique_dir_name(
+        &projects_root,
+        title,
+        artist,
+        old_dir_name,
+    ));
+    let renamed = new_root != old_root;
+    if renamed {
+        std::fs::rename(&old_root, &new_root)?;
+    }
+    project.root = new_root;
+    project.title = title.to_string();
+    project.artist = artist.to_string();
+    project.model = model.to_string();
+    if let Err(err) = project.write_meta() {
+        if renamed {
+            let _ = std::fs::rename(&project.root, &old_root);
+        }
+        return Err(err);
+    }
+    if let Some(stored) = state.projects.lock().unwrap().get_mut(project_id) {
+        stored.root = project.root.clone();
+        stored.title = title.to_string();
+        stored.artist = artist.to_string();
+        stored.model = model.to_string();
+    }
     Ok(to_dto(&project))
 }
 
@@ -428,6 +460,31 @@ pub fn lookup_project(state: &AppState, project_id: &str) -> AppResult<Project> 
         .ok_or_else(|| AppError::InvalidProject(format!("未知项目: {project_id}")))
 }
 
+/// 正在解析任务的占位标记；Drop 时自动释放，防止同一任务并行跑两套。
+struct RunningGuard<'a> {
+    state: &'a AppState,
+    project_id: String,
+}
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.state.running.lock().unwrap().remove(&self.project_id);
+    }
+}
+
+fn begin_running<'a>(state: &'a AppState, project_id: &str) -> AppResult<RunningGuard<'a>> {
+    let mut running = state.running.lock().unwrap();
+    if !running.insert(project_id.to_string()) {
+        return Err(AppError::Validation(format!(
+            "任务正在解析中，请稍候: {project_id}"
+        )));
+    }
+    Ok(RunningGuard {
+        state,
+        project_id: project_id.to_string(),
+    })
+}
+
 fn set_stage(state: &AppState, project_id: &str, stage: Stage) {
     if let Some(project) = state.projects.lock().unwrap().get_mut(project_id) {
         project.stage = stage;
@@ -438,15 +495,34 @@ fn set_stage(state: &AppState, project_id: &str, stage: Stage) {
 }
 
 /// 长任务核心：解码 → 分离 → 写回 stems。运行于 spawn_blocking。
+///
+/// 断点续跑：`input.wav` 指纹与源文件一致则跳过解码；两条 stem 指纹与
+/// `input.wav` 一致则跳过 Demucs 分离（最耗时的一步）。
 fn decode_split_blocking(
     source: PathBuf,
     work_dir: PathBuf,
     stems_dir: PathBuf,
 ) -> AppResult<SplitResultDto> {
     let input_wav = work_dir.join("input.wav");
-    decode_to_wav(&source, &input_wav, 44100, 2)?;
+    if !reuse::input_ready(&source, &work_dir) {
+        decode_to_wav(&source, &input_wav, 44100, 2)?;
+        reuse::mark_input_ready(&source, &work_dir)?;
+    }
+    if reuse::stems_ready(&work_dir, &stems_dir) {
+        let duration_ms = wav_duration_ms(&input_wav)?;
+        return Ok(SplitResultDto {
+            vocals_path: stems_dir.join("vocals.wav").to_string_lossy().into_owned(),
+            instrumental_path: stems_dir
+                .join("instrumental.wav")
+                .to_string_lossy()
+                .into_owned(),
+            duration_ms,
+        });
+    }
     let splitter = DemucsSplitter::with_default_model();
-    splitter.split(&input_wav, &stems_dir)
+    let result = splitter.split(&input_wav, &stems_dir)?;
+    reuse::mark_stems_ready(&work_dir, &stems_dir)?;
+    Ok(result)
 }
 
 /// 转写输入 WAV：使用原始混音 `work/input.wav`（与 karaoke-gen 一致）。
@@ -467,22 +543,41 @@ fn wav_duration_ms(path: &Path) -> AppResult<u64> {
     Ok(((frames * 1000) + (spec.sample_rate as u64 / 2)) / spec.sample_rate as u64)
 }
 
+/// 写回 work/timeline.json。
+fn write_timeline(timeline: &Timeline, work_dir: &Path) -> AppResult<()> {
+    let json = serde_json::to_string_pretty(timeline)
+        .map_err(|e| AppError::Transcribe(format!("序列化时间轴失败: {e}")))?;
+    std::fs::write(work_dir.join("timeline.json"), json)?;
+    Ok(())
+}
+
 /// 长任务核心：解析模型 → 转写 → 归一化 → 写 timeline.json。运行于 spawn_blocking。
+///
+/// 断点续跑：已有时间轴与当前模型、`input.wav` 匹配时跳过 Whisper；
+/// 仅参考歌词有更新时，在既有时间轴上重跑对齐而不重跑转写。
 fn transcribe_blocking(
     wav: PathBuf,
     work_dir: PathBuf,
     cache_dir: PathBuf,
     model: String,
 ) -> AppResult<Timeline> {
+    if let Some(existing) = reuse::reusable_timeline(&wav, &work_dir, &model) {
+        if !reuse::reference_changed(&work_dir) {
+            return Ok(existing);
+        }
+        let aligned = crate::pipeline::lyrics_reference::apply_reference_if_present(existing, &work_dir)?;
+        write_timeline(&aligned, &work_dir)?;
+        reuse::mark_transcribed(&wav, &work_dir, &model)?;
+        return Ok(aligned);
+    }
     let duration_ms = wav_duration_ms(&wav)?;
-    let config = ModelConfig::new(model);
+    let config = ModelConfig::new(model.as_str());
     let model_path = resolve_model(&config, &cache_dir)?;
     let tokens = WhisperTranscriber.transcribe(&wav, &model_path)?;
     let timeline = tokens_to_timeline(tokens, duration_ms);
     let timeline = crate::pipeline::lyrics_reference::apply_reference_if_present(timeline, &work_dir)?;
-    let json = serde_json::to_string_pretty(&timeline)
-        .map_err(|e| AppError::Transcribe(format!("序列化时间轴失败: {e}")))?;
-    std::fs::write(work_dir.join("timeline.json"), json)?;
+    write_timeline(&timeline, &work_dir)?;
+    reuse::mark_transcribed(&wav, &work_dir, &model)?;
     Ok(timeline)
 }
 
@@ -519,15 +614,19 @@ pub fn package_project_in(
         let vocals_wav = stems_dir.join("vocals.wav");
         if vocals_wav.exists() {
             let out = work_dir.join("vocal.m4a");
-            match encode_m4a_with(
-                &vocals_wav,
-                &out,
-                settings.ffmpeg_path.as_deref(),
-            ) {
-                Ok(()) => Some(out),
-                Err(err) => {
-                    log::warn!("导唱轨编码失败，包中省略 vocal.m4a: {err}");
-                    None
+            if reuse::vocal_m4a_fresh(&out, &vocals_wav) {
+                Some(out)
+            } else {
+                match encode_m4a_with(
+                    &vocals_wav,
+                    &out,
+                    settings.ffmpeg_path.as_deref(),
+                ) {
+                    Ok(()) => Some(out),
+                    Err(err) => {
+                        log::warn!("导唱轨编码失败，包中省略 vocal.m4a: {err}");
+                        None
+                    }
                 }
             }
         } else {
@@ -544,12 +643,13 @@ pub fn package_project_in(
         timeline.duration_ms,
     );
     input.vocal_m4a = vocal_m4a;
+    let now = chrono::Local::now();
     let out = match &settings.export_dir {
         Some(dir) => {
             std::fs::create_dir_all(dir)?;
-            dir.join(format!("{project_id}.kpkg"))
+            dir.join(package_file_name(title, artist, dir, now))
         }
-        None => work_dir.join(format!("{project_id}.kpkg")),
+        None => work_dir.join(package_file_name(title, artist, &work_dir, now)),
     };
     write_package(&input, &out)?;
     set_stage(state, project_id, Stage::Packaged);
@@ -684,6 +784,7 @@ pub async fn decode_and_split(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<SplitResultDto, String> {
+    let _guard = begin_running(&state, &project_id).map_err(|e| e.to_string())?;
     // 持锁期间仅克隆路径，随后立刻释放，长任务在 blocking 线程执行。
     let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
     // 审核页通过 asset 协议播放原曲与分轨：运行时放行对应文件/目录。
@@ -708,6 +809,7 @@ pub async fn transcribe_project(
     model: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Timeline, String> {
+    let _guard = begin_running(&state, &project_id).map_err(|e| e.to_string())?;
     let project = lookup_project(&state, &project_id).map_err(|e| e.to_string())?;
     set_stage(&state, &project_id, Stage::Transcribing);
     let work_dir = project.work_dir();
@@ -760,7 +862,7 @@ pub fn save_timeline(
     save_timeline_in(&state, &project_id, &timeline).map_err(|e| e.to_string())
 }
 
-/// 打包当前项目：校验通过后产出 `<project_id>.kpkg` 并返回路径。
+/// 打包当前项目：校验通过后产出 `<歌名> - <歌手> - <时间戳>.kpkg` 并返回路径。
 #[tauri::command]
 pub fn package_project(
     project_id: String,
@@ -856,9 +958,9 @@ mod tests {
         use crate::domain::timeline::{LyricLine, LyricWord};
         use crate::pipeline::lyrics_reference::apply_reference_if_present;
 
-        let (state, tmp) = test_state();
+        let (state, _tmp) = test_state();
         let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
-        let work_dir = tmp.path().join("projects").join(&project.id).join("work");
+        let work_dir = lookup_project(&state, &project.id).unwrap().work_dir();
         std::fs::write(
             work_dir.join("reference-lyrics.txt"),
             "从靠近走到结局告别的话不想听\n",
@@ -1046,7 +1148,11 @@ mod tests {
             .get(&project.id)
             .unwrap()
             .work_dir();
-        assert!(!work_dir.join(format!("{}.kpkg", project.id)).exists(), "不应产生包");
+        let has_package = std::fs::read_dir(&work_dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".kpkg"));
+        assert!(!has_package, "不应产生包");
         assert!(!work_dir.join("timeline.json").exists(), "校验失败不应写文件");
     }
 
@@ -1099,7 +1205,22 @@ mod tests {
 
         let path = package_project_in(&state, &project.id, &timeline, "标题", "歌手").unwrap();
 
-        assert!(path.ends_with(&format!("{}.kpkg", project.id)));
+        let file_name = Path::new(&path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            file_name.starts_with("标题 - 歌手 - "),
+            "导出文件应按 歌名-歌手-时间戳 命名: {file_name}"
+        );
+        assert!(file_name.ends_with(".kpkg"), "应为 .kpkg: {file_name}");
+        assert!(
+            Path::new(&path).starts_with(
+                state.projects.lock().unwrap().get(&project.id).unwrap().work_dir()
+            ),
+            "未配置导出目录应落在项目 work/"
+        );
         let mut archive = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         assert!(archive.by_name("vocal.m4a").is_ok(), "成功路径应包含导唱轨");
         assert!(archive.by_name("instrumental.wav").is_ok());
@@ -1208,6 +1329,80 @@ mod tests {
     }
 
     #[test]
+    fn update_config_renames_task_dir_to_song_and_artist() {
+        let (state, _tmp) = test_state();
+        let first = create_project_in(&state, Path::new("/songs/a.mp3")).unwrap();
+        let first_root = lookup_project(&state, &first.id).unwrap().root;
+        assert_eq!(first_root.file_name().unwrap(), "未命名 - 未知歌手");
+
+        update_project_config_in(&state, &first.id, "退出", "夏婉安", "medium").unwrap();
+
+        let renamed = lookup_project(&state, &first.id).unwrap().root;
+        assert_eq!(renamed.file_name().unwrap(), "退出 - 夏婉安");
+        assert!(renamed.is_dir(), "新目录应存在");
+        assert!(!first_root.exists(), "旧目录应已改走");
+        assert!(renamed.join("project.json").is_file());
+        // 重启扫描后仍能按新目录恢复同一项目
+        state.projects.lock().unwrap().clear();
+        assert_eq!(load_projects_in(&state).unwrap(), 1);
+        assert_eq!(lookup_project(&state, &first.id).unwrap().root, renamed);
+
+        // 同歌名+歌手的另一任务重命名时自动追加序号
+        let second = create_project_in(&state, Path::new("/songs/b.mp3")).unwrap();
+        update_project_config_in(&state, &second.id, "退出", "夏婉安", "medium").unwrap();
+        let second_root = lookup_project(&state, &second.id).unwrap().root;
+        assert_eq!(second_root.file_name().unwrap(), "退出 - 夏婉安 (2)");
+    }
+
+    #[test]
+    fn package_path_helpers_find_new_and_legacy_names() {
+        use std::time::SystemTime;
+
+        let (state, tmp) = test_state();
+        let dto = create_project_with_config_in(
+            &state,
+            Path::new("/songs/demo.mp3"),
+            "退出",
+            "夏婉安",
+            "medium",
+        )
+        .unwrap();
+        let project = lookup_project(&state, &dto.id).unwrap();
+        let work = project.work_dir();
+        assert_eq!(super::package_path_for(&project), None);
+
+        let new_pkg = work.join("退出 - 夏婉安 - 20261225-163005.kpkg");
+        std::fs::write(&new_pkg, b"new").unwrap();
+        assert_eq!(
+            super::package_path_for(&project).as_deref(),
+            Some(new_pkg.to_string_lossy().as_ref())
+        );
+
+        let export_dir = tmp.path().join("exports");
+        std::fs::create_dir_all(&export_dir).unwrap();
+        assert_eq!(super::package_path_in_export_dir(&project, &export_dir), None);
+        // 旧命名 `<id>.kpkg` 仍可识别；存在新命名包时优先新命名（即使旧包 mtime 更晚）。
+        let legacy = export_dir.join(format!("{}.kpkg", dto.id));
+        std::fs::write(&legacy, b"legacy").unwrap();
+        assert_eq!(
+            super::package_path_in_export_dir(&project, &export_dir).as_deref(),
+            Some(legacy.to_string_lossy().as_ref())
+        );
+        let exported = export_dir.join("退出 - 夏婉安 - 20261225-163005.kpkg");
+        std::fs::write(&exported, b"exported").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&legacy)
+            .unwrap()
+            .set_modified(SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(
+            super::package_path_in_export_dir(&project, &export_dir).as_deref(),
+            Some(exported.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
     fn delete_project_removes_dir_and_state() {
         let (state, _tmp) = test_state();
         let dto = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
@@ -1266,6 +1461,7 @@ mod tests {
             vocal_path: None,
             instrumental_path: None,
             original_path: None,
+            reused: false,
         };
         let json = serde_json::to_value(&dto).unwrap();
         assert_eq!(json["id"], "p1");
@@ -1307,6 +1503,15 @@ mod tests {
         assert!(
             Path::new(&path).starts_with(&export_dir),
             "包应写到 exportDir: {path}"
+        );
+        let file_name = Path::new(&path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            file_name.starts_with("标题 - 歌手 - "),
+            "导出文件名应带歌名与歌手: {file_name}"
         );
         assert!(Path::new(&path).exists());
     }
@@ -1351,8 +1556,9 @@ mod tests {
     fn confirm_migration_moves_projects_and_updates_workspace() {
         let (state, tmp) = test_state();
         let dto = create_project_in(&state, Path::new("/songs/a.mp3")).unwrap();
-        let old_root = tmp.path().join("projects").join(&dto.id);
+        let old_root = lookup_project(&state, &dto.id).unwrap().root;
         assert!(old_root.exists());
+        let dir_name = old_root.file_name().unwrap().to_os_string();
         let new_workspace = tmp.path().join("moved");
         let new = make_settings(&new_workspace);
         update_settings_in(&state, new).unwrap();
@@ -1361,16 +1567,14 @@ mod tests {
 
         assert_eq!(state.workspace(), new_workspace);
         assert!(!old_root.exists(), "旧项目目录应已移走");
-        assert!(
-            new_workspace.join("projects").join(&dto.id).exists(),
-            "项目应出现在新工作目录"
-        );
+        let new_root = new_workspace.join("projects").join(&dir_name);
+        assert!(new_root.exists(), "项目目录应保持原名出现在新工作目录");
         assert!(state.settings_path.is_file(), "迁移后 settings.json 必须是文件");
         let saved = crate::domain::settings::Settings::load(&state.settings_path).unwrap();
         assert_eq!(saved.workspace_dir, new_workspace);
         assert_eq!(
             state.projects.lock().unwrap().get(&dto.id).unwrap().root,
-            new_workspace.join("projects").join(&dto.id),
+            new_root,
             "内存表项目路径应更新"
         );
     }
@@ -1379,7 +1583,7 @@ mod tests {
     fn confirm_migration_rolls_back_on_failure() {
         let (state, tmp) = test_state();
         let dto = create_project_in(&state, Path::new("/songs/a.mp3")).unwrap();
-        let old_root = tmp.path().join("projects").join(&dto.id);
+        let old_root = lookup_project(&state, &dto.id).unwrap().root;
         state.settings.lock().unwrap().default_model = "small".into();
         let new_workspace = tmp.path().join("moved");
         // 制造迁移失败：目标 projects 路径被一个文件占据，无法建目录。
@@ -1434,6 +1638,244 @@ mod tests {
             super::original_audio_path(&project).as_deref(),
             Some(input_wav.to_str().unwrap()),
             "解码后应优先播放原曲无损 WAV"
+        );
+    }
+
+    #[test]
+    fn begin_running_rejects_duplicate_and_releases_on_drop() {
+        let (state, _tmp) = test_state();
+        let guard = super::begin_running(&state, "p1").unwrap();
+        assert!(
+            super::begin_running(&state, "p1").is_err(),
+            "同一任务不可并行跑两套解析"
+        );
+        // 不同任务互不影响
+        let other = super::begin_running(&state, "p2").unwrap();
+        drop(other);
+        drop(guard);
+        assert!(
+            super::begin_running(&state, "p1").is_ok(),
+            "结束后应释放占位"
+        );
+    }
+
+    #[test]
+    fn create_reuses_existing_task_when_song_and_source_match() {
+        let (state, tmp) = test_state();
+        let audio_dir = tmp.path().join("audio");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let source = audio_dir.join("退出.mp3");
+        std::fs::write(&source, b"original-mix").unwrap();
+
+        let first =
+            create_project_with_config_in(&state, &source, "退出", "夏婉安", "medium").unwrap();
+        assert!(!first.reused);
+        let second =
+            create_project_with_config_in(&state, &source, "退出", "夏婉安", "large-v3").unwrap();
+        assert!(second.reused, "同名同歌手同源应复用已有任务");
+        assert_eq!(second.id, first.id);
+        assert_eq!(second.stage, first.stage);
+        assert_eq!(state.projects.lock().unwrap().len(), 1, "不应新建任务目录");
+        assert_eq!(
+            lookup_project(&state, &first.id)
+                .unwrap()
+                .root
+                .file_name()
+                .unwrap(),
+            "退出 - 夏婉安"
+        );
+
+        // 同名同歌手但不同音源 → 新建，目录追加 (2)
+        let other = audio_dir.join("退出-伴奏版.mp3");
+        std::fs::write(&other, b"another-version").unwrap();
+        let third =
+            create_project_with_config_in(&state, &other, "退出", "夏婉安", "medium").unwrap();
+        assert!(!third.reused);
+        assert_ne!(third.id, first.id);
+        assert_eq!(
+            lookup_project(&state, &third.id)
+                .unwrap()
+                .root
+                .file_name()
+                .unwrap(),
+            "退出 - 夏婉安 (2)"
+        );
+
+        // 不同歌名、同源 → 新建
+        let fourth =
+            create_project_with_config_in(&state, &source, "退出(现场)", "夏婉安", "medium").unwrap();
+        assert!(!fourth.reused);
+        assert_ne!(fourth.id, first.id);
+    }
+
+    #[test]
+    fn decode_split_reuses_ready_input_and_stems() {
+        use hound::{SampleFormat, WavSpec, WavWriter};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("song.wav");
+        std::fs::write(&source, b"not-a-real-audio").unwrap();
+        let work = tmp.path().join("project/work");
+        let stems = tmp.path().join("project/stems");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&stems).unwrap();
+
+        let input_wav = work.join("input.wav");
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        let mut writer = WavWriter::create(&input_wav, spec).unwrap();
+        for _ in 0..44_100 {
+            writer.write_sample(0.1f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        reuse::mark_input_ready(&source, &work).unwrap();
+
+        std::fs::write(stems.join("vocals.wav"), b"v").unwrap();
+        std::fs::write(stems.join("instrumental.wav"), b"i").unwrap();
+        reuse::mark_stems_ready(&work, &stems).unwrap();
+        let input_bytes = std::fs::read(&input_wav).unwrap();
+
+        // 若未短路会尝试解码非音频 source（必然失败）并加载 Demucs 模型。
+        let result = decode_split_blocking(source, work.clone(), stems.clone()).unwrap();
+
+        assert_eq!(result.duration_ms, 1_000);
+        assert!(result.vocals_path.ends_with("vocals.wav"));
+        assert!(result.instrumental_path.ends_with("instrumental.wav"));
+        assert_eq!(
+            std::fs::read(&input_wav).unwrap(),
+            input_bytes,
+            "已解码的 input.wav 不应被重写"
+        );
+    }
+
+    #[test]
+    fn transcribe_blocking_reuses_existing_timeline_without_model() {
+        use crate::domain::timeline::{LyricLine, LyricWord};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let wav = work.join("input.wav");
+        std::fs::write(&wav, b"wav-bytes").unwrap();
+        let timeline = Timeline {
+            version: 1,
+            language: "zh".into(),
+            duration_ms: 5_000,
+            offset_ms: 0,
+            lines: vec![LyricLine {
+                id: "l1".into(),
+                start_ms: 1_000,
+                end_ms: 2_000,
+                text: "你好".into(),
+                words: vec![LyricWord {
+                    text: "你好".into(),
+                    start_ms: 1_000,
+                    end_ms: 2_000,
+                    reviewed: true,
+                }],
+            }],
+        };
+        super::write_timeline(&timeline, &work).unwrap();
+        reuse::mark_transcribed(&wav, &work, "medium").unwrap();
+
+        let cache = tmp.path().join("empty-models");
+        let loaded =
+            transcribe_blocking(wav, work, cache.clone(), "medium".into()).unwrap();
+
+        assert_eq!(loaded, timeline, "应原样复用既有（含审核）时间轴");
+        assert!(!cache.exists(), "复用不应触发模型解析/下载");
+    }
+
+    #[test]
+    fn transcribe_blocking_realigns_existing_timeline_when_reference_added() {
+        use crate::domain::timeline::{LyricLine, LyricWord};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let wav = work.join("input.wav");
+        std::fs::write(&wav, b"wav-bytes").unwrap();
+        let timeline = Timeline {
+            version: 1,
+            language: "zh".into(),
+            duration_ms: 10_000,
+            offset_ms: 0,
+            lines: vec![LyricLine {
+                id: "l1".into(),
+                start_ms: 1_000,
+                end_ms: 3_000,
+                text: "從靠近走到結局告別的話不消停".into(),
+                words: "從靠近走到結局告別的話不消停"
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| LyricWord {
+                        text: c.to_string(),
+                        start_ms: 1_000 + i as u64 * 100,
+                        end_ms: 1_000 + (i as u64 + 1) * 100,
+                        reviewed: false,
+                    })
+                    .collect(),
+            }],
+        };
+        super::write_timeline(&timeline, &work).unwrap();
+        reuse::mark_transcribed(&wav, &work, "medium").unwrap();
+        // 参考歌词在转录记录之后才出现：应只做对齐，不重跑 Whisper/模型。
+        std::fs::write(
+            work.join("reference-lyrics.txt"),
+            "从靠近走到结局告别的话不想听\n",
+        )
+        .unwrap();
+
+        let cache = tmp.path().join("empty-models");
+        let aligned = transcribe_blocking(
+            wav.clone(),
+            work.clone(),
+            cache.clone(),
+            "medium".into(),
+        )
+        .unwrap();
+
+        assert_eq!(aligned.lines[0].text, "从靠近走到结局告别的话不想听");
+        assert!(!cache.exists(), "重对齐不应触发模型解析/下载");
+
+        // 对齐结果与参考歌词已记录：再次调用直接复用，不再重算
+        let again = transcribe_blocking(wav, work, cache, "medium".into()).unwrap();
+        assert_eq!(again, aligned);
+    }
+
+    #[test]
+    fn package_reuses_fresh_vocal_m4a_without_reencoding() {
+        use zip::ZipArchive;
+
+        let (state, _tmp) = test_state();
+        let project = create_project_in(&state, Path::new("/songs/demo.mp3")).unwrap();
+        let stored = lookup_project(&state, &project.id).unwrap();
+        let stems = stored.stems_dir();
+        let work = stored.work_dir();
+        std::fs::write(stems.join("instrumental.wav"), b"RIFF-fake").unwrap();
+        std::fs::write(stems.join("vocals.wav"), b"raw-vocals").unwrap();
+        std::fs::write(work.join("vocal.m4a"), b"PRESET-M4A").unwrap();
+
+        let timeline = Timeline {
+            version: 1,
+            language: "zh".into(),
+            duration_ms: 10_000,
+            offset_ms: 0,
+            lines: vec![],
+        };
+        let path = package_project_in(&state, &project.id, &timeline, "标题", "歌手").unwrap();
+
+        let mut archive = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut entry = archive.by_name("vocal.m4a").unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
+        assert_eq!(
+            bytes, b"PRESET-M4A",
+            "vocals.wav 未更新时应复用已编码的 vocal.m4a，而不是重跑 ffmpeg"
         );
     }
 }

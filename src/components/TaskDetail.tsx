@@ -186,6 +186,7 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
   }
 
   const editable = stage === 'draft';
+  const resumable = stage === 'separating' || stage === 'transcribing';
   const progress = STAGE_PROGRESS[stage];
   const shortId = projectId.slice(0, 8);
 
@@ -409,19 +410,23 @@ export function TaskDetail({ projectId, onBack, onError }: TaskDetailProps) {
               <div className="panel-raise flow-card">
                 <div className="flow-card-head">
                   <span>① 开始解析</span>
-                  <span className="tag">{editable ? '当前步骤' : 'draft 已完成'}</span>
+                  <span className="tag">
+                    {editable ? '当前步骤' : resumable ? '可断点续跑' : 'draft 已完成'}
+                  </span>
                 </div>
-                {editable && (
+                {(editable || resumable) && (
                   <button
                     type="button"
                     className="btn-pink"
                     onClick={startParsing}
                     disabled={busy}
                   >
-                    开始解析
+                    {editable ? '开始解析' : '继续解析'}
                   </button>
                 )}
-                <span className="kicker">decode → demucs 分离 → Whisper 转录 → peaks</span>
+                <span className="kicker">
+                  decode → demucs 分离 → Whisper 转录 → peaks（已完成步骤自动跳过）
+                </span>
               </div>
 
               <div className={`panel-raise flow-card${stage === 'reviewing' ? ' primary' : ''}`}>

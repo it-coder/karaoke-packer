@@ -23,6 +23,8 @@ export interface ProjectDto {
   vocalPath: string | null;
   instrumentalPath: string | null;
   originalPath: string | null;
+  /** 创建请求是否复用了已存在的同名同歌手任务。 */
+  reused?: boolean;
 }
 
 /** v0.7：全局设置 DTO。 */
