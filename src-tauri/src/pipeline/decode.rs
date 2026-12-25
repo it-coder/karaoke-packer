@@ -42,6 +42,18 @@ fn remix_channels(planar: &[Vec<f32>], target: usize) -> Vec<Vec<f32>> {
     out
 }
 
+/// 把交错排列的样本 `[f0c0, f0c1, ..., f1c0, f1c1, ...]` 拆成平面 `[channel][frame]`。
+fn interleave_to_planar(interleaved: &[f32], src_ch: usize) -> Vec<Vec<f32>> {
+    let src_ch = src_ch.max(1);
+    let mut planar = vec![Vec::with_capacity(interleaved.len() / src_ch); src_ch];
+    for chunk in interleaved.chunks_exact(src_ch) {
+        for (c, sample) in chunk.iter().enumerate() {
+            planar[c].push(*sample);
+        }
+    }
+    planar
+}
+
 /// 将任意受 symphonia 支持格式解码、重采样、声道标准化后写成 Float32 WAV。
 pub fn decode_to_wav(
     source: &Path,
@@ -62,13 +74,16 @@ pub fn decode_to_wav(
     let track = format.default_track().ok_or_else(|| derr("no default audio track"))?;
     let track_id = track.id;
     let src_sr = track.codec_params.sample_rate.ok_or_else(|| derr("missing sample rate"))?;
-    let src_ch = track.codec_params.channels.map(|c| c.count()).unwrap_or(1).max(1);
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(derr)?;
 
     // 累积解码后的交错样本，再转成平面 [channel][frame]。
+    // 注意：部分 MP4/AAC 容器不在 codec_params.channels 中填写声道数（为 None），
+    // 必须从实际解码结果的 spec 读取，否则会把双声道交错样本误当作单声道帧，
+    // 导致时长翻倍且左右声道混叠。
     let mut interleaved: Vec<f32> = Vec::new();
+    let mut decoded_ch: Option<usize> = None;
     loop {
         let packet = match format.next_packet() {
             Ok(p) => p,
@@ -88,18 +103,23 @@ pub fn decode_to_wav(
             Err(SymphoniaError::ResetRequired) => continue,
             Err(e) => return Err(derr(e)),
         };
-        let mut sbuf =
-            SampleBuffer::<f32>::new(decoded.capacity() as u64, decoded.spec().clone());
+        let ch = decoded.spec().channels.count().max(1);
+        match decoded_ch {
+            None => decoded_ch = Some(ch),
+            Some(expected) if expected != ch => {
+                return Err(derr(format!(
+                    "解码声道数不一致: 期望 {expected}, 实际 {ch}"
+                )));
+            }
+            _ => {}
+        }
+        let mut sbuf = SampleBuffer::<f32>::new(decoded.frames() as u64, decoded.spec().clone());
         sbuf.copy_interleaved_ref(decoded);
         interleaved.extend_from_slice(sbuf.samples());
     }
 
-    let frames = interleaved.len() / src_ch;
-    let mut planar = vec![Vec::with_capacity(frames); src_ch];
-    for (i, s) in interleaved.iter().enumerate() {
-        planar[i % src_ch].push(*s);
-    }
-    let remixed = remix_channels(&planar, target_ch as usize);
+    let src_ch = decoded_ch.ok_or_else(|| derr("no decoded audio frames"))?;
+    let remixed = remix_channels(&interleave_to_planar(&interleaved, src_ch), target_ch as usize);
 
     let output = if src_sr == target_sr {
         remixed
@@ -233,6 +253,18 @@ mod tests {
             (frames as i64 - 44100).abs() <= 2,
             "frames={frames}"
         );
+    }
+
+    #[test]
+    fn interleave_to_planar_keeps_channels_separate() {
+        // 3 帧双声道交错样本：左声道恒为 0.1，右声道恒为 0.9。
+        let interleaved = [0.1, 0.9, 0.1, 0.9, 0.1, 0.9];
+        let planar = interleave_to_planar(&interleaved, 2);
+        assert_eq!(planar, vec![vec![0.1, 0.1, 0.1], vec![0.9, 0.9, 0.9]]);
+
+        // 单声道不应把样本误拆成多个通道。
+        let mono = interleave_to_planar(&[0.2, 0.4, 0.6], 1);
+        assert_eq!(mono, vec![vec![0.2, 0.4, 0.6]]);
     }
 
     #[test]
